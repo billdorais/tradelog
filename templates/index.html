@@ -140,6 +140,11 @@
     }
 
     .stat-card .label { font-size: 0.72rem; color: #666; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em; }
+    /* Today's P&L cards double as account pickers: a click switches the stats and chart. */
+    .glance-card { cursor: pointer; }
+    .glance-card:hover { border-color: #3a3f52; }
+    .glance-card:focus-visible { outline: 2px solid #4a5568; outline-offset: 2px; }
+    .glance-card.on { border-color: var(--acct); box-shadow: inset 0 0 0 1px var(--acct); }
     .stat-card .value { font-size: 1.5rem; font-weight: bold; color: #fff; }
     .stat-card.positive .value { color: #7FE098; }
     .stat-card.negative .value { color: #ef5350; }
@@ -675,13 +680,17 @@
 
   </div>
 
-  <!-- Tracked books — today's P&L at a glance (no tabbing needed) -->
-  <div class="section-label" style="margin-top:8px">Today's P&amp;L · Tracked Books</div>
+  <!-- Tracked books — today's P&L at a glance. Each card is also an account picker. -->
+  <div class="section-label" style="margin-top:8px">Today's P&amp;L · Tracked Books
+    <span style="text-transform:none;letter-spacing:0;color:#555;font-size:0.7rem;margin-left:6px">click a card to view that account</span></div>
   <div class="stats" style="margin-bottom:8px">
     {# Registry-driven: every CONFIGURED curated book, in UI order. Crew Live leads
        and carries the ● real-money marker used everywhere else on the page. #}
     {% for a in accounts if a.curated %}
-    <div class="stat-card"{% if not a.paper %} style="border-color:#6a3f52"{% endif %}>
+    <div class="stat-card glance-card" data-tab="{{ a.tab }}" role="button" tabindex="0"
+         title="Show {{ a.label }} in the stats and chart"
+         style="--acct:{{ a.color }};{% if not a.paper %}border-color:#6a3f52{% endif %}"
+         onclick="glancePick(this)" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); glancePick(this); }">
       <div class="label" style="color:{{ a.color }}">{% if not a.paper %}● {% endif %}{{ a.label }}</div>
       <div class="value" id="glance{{ a.num }}">—</div>
       <div id="glance{{ a.num }}sub" style="font-size:0.68rem;color:#555;margin-top:4px">—</div>
@@ -1103,6 +1112,20 @@
     // Reads the same table the tabs do, so it cannot drift from them.
     function _acctForTab(tab) { return (_ACCT_TABS[tab] || {}).account || ''; }
 
+    // The Today's P&L cards pick the account too: outline the one being viewed.
+    function _syncGlanceCards(tab) {
+      document.querySelectorAll('.glance-card').forEach(c => {
+        const on = c.dataset.tab === tab;
+        c.classList.toggle('on', on);
+        c.setAttribute('aria-pressed', on);
+      });
+    }
+    function glancePick(el) {
+      const tab = el.dataset.tab;
+      if (tab && _ACCT_TABS[tab] && tab !== activeTab) switchTab(tab);
+    }
+    _syncGlanceCards(activeTab);   // the book the page opens on
+
     async function switchTab(tab) {
       try {
         activeTab = tab;
@@ -1124,6 +1147,7 @@
         }
         document.getElementById('tabSignals').className = 'pnl-tab' + (tab === 'signals'  ? ' active-signals'  : '');
         document.getElementById('tabIB').className      = 'pnl-tab' + (tab === 'ib'       ? ' active-ib'       : '');
+        _syncGlanceCards(tab);
 
         const spinner = document.getElementById('chartLoadingSpinner');
         const label   = document.getElementById('equityChartLabel');
@@ -3383,6 +3407,7 @@
         }
         document.getElementById('tabSignals').className = 'pnl-tab' + (chartTab === 'signals' ? ' active-signals' : '');
         document.getElementById('tabIB').className      = 'pnl-tab';
+        _syncGlanceCards(chartTab);
         const spinner = document.getElementById('chartLoadingSpinner');
         if (chartTab === 'signals') {
           const label = document.getElementById('equityChartLabel');

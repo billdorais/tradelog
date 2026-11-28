@@ -198,6 +198,19 @@ def test_the_glance_row_excludes_the_farms(monkeypatch):
     assert 'id="glance1"' not in html and 'id="glance5"' not in html
 
 
+def test_each_glance_card_switches_to_its_own_account(monkeypatch):
+    """Clicking a Today's P&L card shows that account's stats and chart: each card
+    carries the tab key of the account behind it, and that tab exists on the page."""
+    html = _curated(monkeypatch).get("/").get_data(as_text=True)
+    cards = re.findall(r'<div class="stat-card glance-card" data-tab="([a-z0-9]+)"[^>]*>\s*'
+                       r'<div class="label"[^>]*>(?:● )?([^<]+)</div>\s*<div class="value" id="glance(\d)"', html, re.S)
+    assert [(t, n) for t, _, n in cards] == [("live", "6"), ("crew", "4"), ("kairos", "3"), ("refined", "2")]
+    for tab, _, _ in cards:
+        assert f'id="tab-{tab}"' in html, f"card points at a tab that is not on the page: {tab}"
+    assert 'onclick="glancePick(this)"' in html and 'role="button" tabindex="0"' in html
+    assert html.count("_syncGlanceCards(") >= 4          # defined, on load, and in both tab-change paths
+
+
 def test_the_glance_row_drops_the_live_book_when_unconfigured(monkeypatch):
     html = _curated(monkeypatch, [r for r in _ALL if r[0] != "6"]).get("/").get_data(as_text=True)
     assert 'id="glance6"' not in html
