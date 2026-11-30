@@ -455,15 +455,7 @@ _progress = {}
 
 
 def _ensure_table():
-    a = er._app()
-    conn = a.get_db()
-    try:
-        conn.execute("""CREATE TABLE IF NOT EXISTS entry_replay_runs (
-            id TEXT PRIMARY KEY, created_at TEXT, params TEXT, status TEXT,
-            progress TEXT, result TEXT, updated_at TEXT)""")
-        conn.commit()
-    finally:
-        conn.close()
+    er._ensure_table()                       # creates both run tables
 
 
 def _save(run_id, **fields):
@@ -480,16 +472,7 @@ def _save(run_id, **fields):
 
 
 def _reap_dead_runs():
-    a = er._app()
-    conn = a.get_db()
-    try:
-        rows = conn.execute("SELECT id, created_at, updated_at FROM entry_replay_runs WHERE status='running'").fetchall()
-    finally:
-        conn.close()
-    now = time.time()
-    for rid, created, updated in rows:
-        if now - (er._ts(updated) or er._ts(created) or 0) >= er.HEARTBEAT_STALE_S:
-            _save(rid, status="failed", progress="stopped without finishing (the server likely restarted)")
+    return er._reap_dead_runs("entry_replay_runs")
 
 
 def run_entry_replay(run_id, from_date, to_date, strategies, variants):
@@ -556,8 +539,7 @@ def run_entry_replay(run_id, from_date, to_date, strategies, variants):
         log.warning("entry replay %s failed: %s", run_id, e, exc_info=True)
         _save(run_id, status="failed", progress=str(e)[:300])
     finally:
-        if er._job_lock.locked():
-            er._job_lock.release()
+        er.release_job()
 
 
 @entry_replay_bp.route("/api/entry_replay/run", methods=["POST"])
@@ -585,11 +567,10 @@ def api_run():
         return jsonify({"error": "The replay is heavy and this server routes live orders, so it only "
                                  "runs while the market is closed (before 09:00 or after 16:30 ET, "
                                  "and weekends)."}), 423
-    _ensure_table()
-    er._ensure_table()
-    _reap_dead_runs()
-    if er._reap_dead_runs() or not er._job_lock.acquire(blocking=False):
-        return jsonify({"error": "a replay (entry or exit) is already running"}), 409
+    er._ensure_table()                       # both run tables
+    busy = er.acquire_job()
+    if busy:
+        return jsonify({"error": busy}), 409
     run_id = uuid.uuid4().hex[:12]
     params = {"from": d0.isoformat(), "to": d1.isoformat(), "strategies": strategies, "variants": variants}
     a = er._app()

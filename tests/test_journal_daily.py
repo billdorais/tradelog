@@ -376,3 +376,45 @@ def test_vix_label_uses_the_last_close_before_the_day(journal, monkeypatch):
     assert days["2026-11-05"]["labels"]["vix"] == "vix-mid"        # prior close 16.5
     assert days["2026-11-06"]["labels"]["vix"] == "vix-high"       # prior close 24.0, though today's row is NaN
     assert jd.last_close_before({}, "2026-11-06") is None
+
+
+# ── one snapshot at a time across gunicorn workers; status shared ──────────────
+
+def test_snapshot_is_refused_while_another_worker_holds_the_lock(journal, monkeypatch):
+    """_snap_lock is per process: at 16:20 both gunicorn workers rebuilt the same
+    7 days at once and raced on DELETE+INSERT of the same rows."""
+    a, _ = journal
+    monkeypatch.setattr(jd._snap_worker_lock, "try_acquire", lambda: False)
+    assert jd.run_snapshot("2026-11-05", "2026-11-06") is False
+    assert not jd._snap_lock.locked(), "the in-process lock is given back"
+    r = a.app.test_client().post("/api/journal/snapshot", json={"from": "2026-11-05", "to": "2026-11-06"})
+    assert r.status_code == 409 and r.get_json()["error"] == "a snapshot is already running"
+
+
+def _settings_table(db):
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT)")
+    c.commit(); c.close()
+
+
+def test_snapshot_status_is_shared_between_workers(journal):
+    """The page can be answered by the worker that did not run the snapshot."""
+    import json
+    a, db = journal
+    _settings_table(db)
+    assert jd.run_snapshot("2026-11-05", "2026-11-06") is True
+    persisted = json.loads(a._load_setting(jd._STATUS_KEY))
+    assert persisted["running"] is False and persisted["result"]["days"] == 2
+    # The other worker's in-process copy knows nothing; its endpoint still reports the run.
+    jd._status.update({"running": False, "result": None, "started_at": None, "finished_at": None})
+    st = a.app.test_client().get("/api/journal/snapshot").get_json()
+    assert st["result"]["days"] == 2 and st["finished_at"]
+
+
+def test_a_running_status_older_than_three_hours_is_a_dead_worker(journal):
+    import json
+    a, db = journal
+    _settings_table(db)
+    a._save_setting(jd._STATUS_KEY, json.dumps({"running": True, "started_at": "2026-11-01T20:00:00Z"}))
+    st = jd.snapshot_status()
+    assert st["running"] is False and "restarted" in st["error"]

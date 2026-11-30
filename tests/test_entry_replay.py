@@ -145,7 +145,7 @@ def client(tmp_path, monkeypatch):
 
     def _fake(run_id, *args):
         en._save(run_id, status="done", progress="done", result='{"entries": 0, "rows": [1], "summary": {}}')
-        er._job_lock.release()
+        er.release_job()
         started.append(args)
     monkeypatch.setattr(en, "run_entry_replay", _fake)
     return a.app.test_client(), started

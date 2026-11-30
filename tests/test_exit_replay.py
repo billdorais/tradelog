@@ -188,7 +188,7 @@ def client(tmp_path, monkeypatch):
     def _fake_run(run_id, *args):
         started.append((run_id, args))
         er._save(run_id, status="done", progress="done", result='{"trades": 0, "rows": [1], "trusted": false}')
-        er._job_lock.release()
+        er.release_job()
     monkeypatch.setattr(er, "run_replay", _fake_run)
     return a.app.test_client(), started
 
@@ -417,3 +417,43 @@ def test_evaluate_skips_a_trade_whose_slice_has_no_ticks():
     empty = (np.array([], dtype=float), np.array([], dtype=float), 0.0)
     res = er.evaluate([tr], lambda _tr: empty, [{"trail": 0.1}])
     assert res["trades"] == 0 and res["variants"][0]["trades"] == 0
+
+
+# ── one replay at a time, across both kinds and both gunicorn workers ─────────
+
+def test_a_running_entry_replay_blocks_an_exit_replay(client):
+    """The gate scanned exit_replay_runs alone, and _job_lock is per process, so a
+    POST landing on the other gunicorn worker during an entry replay started a
+    second tick job."""
+    from datetime import timezone
+    c, started = client
+    er._ensure_table()
+    conn = er._app().get_db()
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute("INSERT INTO entry_replay_runs (id, created_at, params, status, progress, result, updated_at) "
+                 "VALUES ('live1', ?, '{}', 'running', '3 of 40 ticker-days', NULL, ?)", (now, now))
+    conn.commit(); conn.close()
+    r = c.post("/api/exit_replay/run", json=_body())
+    assert r.status_code == 409 and "entry or exit" in r.get_json()["error"]
+    assert not started and not er._job_lock.locked()
+
+
+def test_a_dead_entry_replay_is_reaped_by_the_exit_gate(client):
+    c, started = client
+    er._ensure_table()
+    conn = er._app().get_db()
+    old = "2026-11-08T10:00:00+00:00"
+    conn.execute("INSERT INTO entry_replay_runs (id, created_at, params, status, progress, result, updated_at) "
+                 "VALUES ('dead2', ?, '{}', 'running', 'x', NULL, ?)", (old, old))
+    conn.commit(); conn.close()
+    assert c.post("/api/exit_replay/run", json=_body()).status_code == 200
+    row = {r["id"]: r for r in c.get("/api/entry_replay/runs").get_json()["runs"]}["dead2"]
+    assert row["status"] == "failed" and "restarted" in row["progress"]
+
+
+def test_the_cross_worker_lock_refuses_a_run_and_leaves_no_lock_behind(client, monkeypatch):
+    c, started = client
+    monkeypatch.setattr(er._job_worker_lock, "try_acquire", lambda: False)
+    r = c.post("/api/exit_replay/run", json=_body())
+    assert r.status_code == 409 and "another worker" in r.get_json()["error"]
+    assert not er._job_lock.locked() and not started

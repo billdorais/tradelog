@@ -585,9 +585,45 @@ def _account_meta(a):
 
 # ── Snapshot ──────────────────────────────────────────────────────────────────
 
-_snap_lock = threading.Lock()
+from routes.worker_lock import WorkerLock
+
+_snap_lock = threading.Lock()                        # one snapshot per process
+_snap_worker_lock = WorkerLock("journal-snapshot")   # one snapshot across gunicorn workers
+_leader_lock = WorkerLock("journal-scheduler")       # the one worker whose loop runs the daily snapshot
+_STATUS_KEY = "JOURNAL_SNAPSHOT_STATUS"              # app_settings row: status shared by both workers
+_STATUS_STALE_S = 3 * 3600                           # a 'running' older than this is a worker that died
 _status = {"running": False, "from": None, "to": None, "started_at": None,
            "finished_at": None, "result": None, "error": None}
+
+
+def _set_status(fields):
+    """Update the status and persist it. The page can be answered by either gunicorn
+    worker and only one of them ran the snapshot; without the persisted copy the
+    other reported nothing, or a stale run, for the same rebuild."""
+    _status.update(fields)
+    try:
+        _app()._save_setting(_STATUS_KEY, json.dumps(_status))
+    except Exception as e:
+        log.debug("journal status persist: %s", e)
+
+
+def snapshot_status():
+    """The latest status from any worker: the persisted copy when there is one."""
+    st = dict(_status)
+    try:
+        raw = _app()._load_setting(_STATUS_KEY)
+        if raw:
+            st = json.loads(raw)
+    except Exception as e:
+        log.debug("journal status load: %s", e)
+    if st.get("running") and st.get("started_at"):
+        try:
+            age = time.time() - datetime.fromisoformat(st["started_at"].replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            age = 0
+        if age > _STATUS_STALE_S:
+            st.update({"running": False, "error": "stopped without finishing (the server likely restarted)"})
+    return st
 
 
 def _now_iso():
@@ -718,22 +754,41 @@ def snapshot_range(from_date, to_date):
             "tickers": len(tickers), "errors": errors}
 
 
-def run_snapshot(from_date, to_date):
-    """snapshot_range under the module lock, recording status for the page."""
+def _claim_snapshot():
+    """Hold the snapshot slot: this process's lock, then the cross-worker one.
+    _snap_lock alone was per process, so at 16:20 both gunicorn workers rebuilt the
+    same 7 days at once and raced on DELETE+INSERT of the same rows."""
     if not _snap_lock.acquire(blocking=False):
         return False
+    if not _snap_worker_lock.try_acquire():
+        _snap_lock.release()
+        return False
+    return True
+
+
+def _snapshot_held(from_date, to_date):
+    """snapshot_range with the slot already claimed; gives it back when done."""
     try:
-        _status.update({"running": True, "from": from_date, "to": to_date, "started_at": _now_iso(),
-                        "finished_at": None, "result": None, "error": None})
+        _set_status({"running": True, "from": from_date, "to": to_date, "started_at": _now_iso(),
+                     "finished_at": None, "result": None, "error": None})
         try:
-            _status["result"] = snapshot_range(from_date, to_date)
+            result = snapshot_range(from_date, to_date)
+            _set_status({"running": False, "finished_at": _now_iso(), "result": result})
         except Exception as e:
             log.exception("journal snapshot %s..%s failed", from_date, to_date)
-            _status["error"] = str(e)
-        _status.update({"running": False, "finished_at": _now_iso()})
-        return True
+            _set_status({"running": False, "finished_at": _now_iso(), "error": str(e)})
     finally:
+        _snap_worker_lock.release()
         _snap_lock.release()
+
+
+def run_snapshot(from_date, to_date):
+    """snapshot_range under both locks, recording status for the page. False when a
+    snapshot is already running here or on the other worker."""
+    if not _claim_snapshot():
+        return False
+    _snapshot_held(from_date, to_date)
+    return True
 
 
 def _after_close(now):
@@ -750,6 +805,13 @@ def _scheduler_loop():
     done_for = None
     while True:
         try:
+            # One worker runs this loop. The leader lock is held for the life of the
+            # process; the other worker's loop retries every 5 min and takes over if
+            # the leader dies. Both used to run it, 90–210 s apart — less than a
+            # snapshot takes — so the same 7 days were rebuilt twice, concurrently.
+            if not _leader_lock.held and not _leader_lock.try_acquire():
+                time.sleep(300)
+                continue
             now = datetime.now(_ET)
             today = now.date().isoformat()
             if done_for != today and _after_close(now):
@@ -857,7 +919,7 @@ def api_journal_days():
                               "gap_min_pct": GAP_MIN_PCT, "vix_low": VIX_LOW, "vix_high": VIX_HIGH,
                               "wide_range_x": WIDE_RANGE_X, "narrow_range_x": NARROW_RANGE_X,
                               "pm_volatile_x": PM_VOLATILE_X, "pm_quiet_x": PM_QUIET_X},
-                    "snapshot": dict(_status)})
+                    "snapshot": snapshot_status()})
 
 
 @journal_daily_bp.route("/api/journal/strategy_days")
@@ -989,7 +1051,7 @@ def api_journal_snapshot():
     """GET: the last snapshot's status. POST {from, to}: rebuild that range in the
     background (the backfill). One snapshot runs at a time."""
     if request.method == "GET":
-        return jsonify(dict(_status))
+        return jsonify(snapshot_status())
     body = request.get_json(silent=True) or {}
     today = datetime.now(_ET).date()
     from_date = str(body.get("from") or (today - timedelta(days=7)).isoformat())[:10]
@@ -1000,8 +1062,10 @@ def api_journal_snapshot():
         return jsonify({"error": "from and to must be YYYY-MM-DD"}), 400
     if d1 < d0 or (d1 - d0).days > 400:
         return jsonify({"error": "pick a range of at most 400 days, from before to"}), 400
-    if _status.get("running"):
-        return jsonify({"error": "a snapshot is already running", **_status}), 409
-    threading.Thread(target=run_snapshot, args=(from_date, to_date), daemon=True,
+    # Claim the slot here, not in the thread, so the refusal is synchronous and
+    # covers the other worker too (the old guard read this process's _status).
+    if not _claim_snapshot():
+        return jsonify({**snapshot_status(), "error": "a snapshot is already running"}), 409
+    threading.Thread(target=_snapshot_held, args=(from_date, to_date), daemon=True,
                      name="journal-backfill").start()
     return jsonify({"ok": True, "from": from_date, "to": to_date}), 202

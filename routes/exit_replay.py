@@ -590,8 +590,12 @@ def _half_spread(client, symbol, at):
 
 # ── the job ────────────────────────────────────────────────────────────────────
 
-_job_lock = threading.Lock()
+from routes.worker_lock import WorkerLock
+
+_job_lock = threading.Lock()                     # one replay per process
+_job_worker_lock = WorkerLock("replay-job")      # one replay across gunicorn workers
 _progress = {}
+RUN_TABLES = ("exit_replay_runs", "entry_replay_runs")   # the one slot covers both
 
 
 def _market_open(now=None):
@@ -600,15 +604,18 @@ def _market_open(now=None):
 
 
 def _ensure_table():
+    """Both run tables: the gate scans both, so either replay's first run must find
+    the other's table in place."""
     a = _app()
-    conn = a.get_db()
-    try:
-        conn.execute("""CREATE TABLE IF NOT EXISTS exit_replay_runs (
-            id TEXT PRIMARY KEY, created_at TEXT, params TEXT, status TEXT,
-            progress TEXT, result TEXT)""")
-        conn.commit()
-    finally:
-        conn.close()
+    for table in RUN_TABLES:
+        conn = a.get_db()
+        try:
+            conn.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
+                id TEXT PRIMARY KEY, created_at TEXT, params TEXT, status TEXT,
+                progress TEXT, result TEXT, updated_at TEXT)""")
+            conn.commit()
+        finally:
+            conn.close()
     conn = a.get_db()
     try:                                     # heartbeat column, added after the first release
         conn.execute("ALTER TABLE exit_replay_runs ADD COLUMN updated_at TEXT")
@@ -632,25 +639,58 @@ def _save(run_id, **fields):
         conn.close()
 
 
-def _reap_dead_runs():
-    """Mark 'running' runs with no heartbeat for HEARTBEAT_STALE_S as failed (the worker
-    that ran them restarted). Returns the ids still genuinely running."""
+def _reap_dead_runs(table="exit_replay_runs"):
+    """Mark `table`'s 'running' runs with no heartbeat for HEARTBEAT_STALE_S as failed
+    (the worker that ran them restarted). Returns the ids still genuinely running."""
     a = _app()
+    ph = a.placeholder()
     conn = a.get_db()
     try:
-        rows = conn.execute("SELECT id, created_at, updated_at FROM exit_replay_runs "
-                            "WHERE status='running'").fetchall()
+        rows = conn.execute(f"SELECT id, created_at, updated_at FROM {table} "
+                            f"WHERE status='running'").fetchall()
+        now, alive = time.time(), []
+        for rid, created, updated in rows:
+            last = _ts(updated) or _ts(created) or 0
+            if now - last < HEARTBEAT_STALE_S:
+                alive.append(rid)
+                continue
+            conn.execute(f"UPDATE {table} SET status='failed', updated_at={ph}, progress={ph} WHERE id={ph}",
+                         (datetime.now(timezone.utc).isoformat(),
+                          "stopped without finishing (no progress for "
+                          f"{HEARTBEAT_STALE_S // 60} min; the server likely restarted)", rid))
+        conn.commit()
     finally:
         conn.close()
-    now, alive = time.time(), []
-    for rid, created, updated in rows:
-        last = _ts(updated) or _ts(created) or 0
-        if now - last < HEARTBEAT_STALE_S:
-            alive.append(rid)
-        else:
-            _save(rid, status="failed", progress="stopped without finishing (no progress for "
-                                                 f"{HEARTBEAT_STALE_S // 60} min; the server likely restarted)")
     return alive
+
+
+def live_runs():
+    """Ids of runs still running in EITHER table, dead ones reaped. The DB is the
+    source of truth across gunicorn workers: _job_lock only covers this process."""
+    return [rid for table in RUN_TABLES for rid in _reap_dead_runs(table)]
+
+
+def acquire_job():
+    """Claim the one replay slot (entry or exit): no live run in either table, this
+    process's lock, then the cross-worker lock. None when claimed, else the reason.
+    The gate used to be _job_lock plus a scan of exit_replay_runs alone, so a POST
+    landing on the other gunicorn worker while an entry replay ran started a second
+    tick job — against the one-at-a-time promise the UI makes."""
+    if live_runs():
+        return "a replay (entry or exit) is already running"
+    if not _job_lock.acquire(blocking=False):
+        return "a replay (entry or exit) is already running"
+    if not _job_worker_lock.try_acquire():
+        _job_lock.release()
+        return "a replay (entry or exit) is already running on another worker"
+    return None
+
+
+def release_job():
+    """Give the slot back — the job's finally, whichever module ran it."""
+    _job_worker_lock.release()
+    if _job_lock.locked():
+        _job_lock.release()
 
 
 def run_replay(run_id, account, from_date, to_date, variants, strategies=None):
@@ -714,8 +754,7 @@ def run_replay(run_id, account, from_date, to_date, variants, strategies=None):
         _save(run_id, status="failed", progress=str(e)[:300])
     finally:
         _progress.pop(run_id, None)
-        if _job_lock.locked():
-            _job_lock.release()
+        release_job()
 
 
 def _retry(fn, attempts=3):
@@ -780,8 +819,9 @@ def api_run():
                                  "runs while the market is closed (before 09:00 or after 16:30 ET, "
                                  "and weekends)."}), 423
     _ensure_table()
-    if _reap_dead_runs() or not _job_lock.acquire(blocking=False):
-        return jsonify({"error": "a replay is already running"}), 409
+    busy = acquire_job()
+    if busy:
+        return jsonify({"error": busy}), 409
     run_id = uuid.uuid4().hex[:12]
     params = {"account": account, "from": d0.isoformat(), "to": d1.isoformat(), "variants": variants,
               "strategies": strategies}
