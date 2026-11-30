@@ -141,7 +141,11 @@
 
     .stat-card .label { font-size: 0.72rem; color: #666; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em; }
     /* Today's P&L cards double as account pickers: a click switches the stats and chart. */
-    .glance-card { cursor: pointer; }
+    .glance-card { cursor: pointer; position: relative; }
+    /* Halt hand: red = max daily loss hit, green = profit lock tripped. */
+    .glance-halt { position: absolute; top: 12px; right: 14px; width: 30px; height: 30px; display: none; }
+    .glance-halt.loss { display: block; color: #ef5350; }
+    .glance-halt.lock { display: block; color: #7FE098; }
     .glance-card:hover { border-color: #3a3f52; }
     .glance-card:focus-visible { outline: 2px solid #4a5568; outline-offset: 2px; }
     .glance-card.on { border-color: var(--acct); box-shadow: inset 0 0 0 1px var(--acct); }
@@ -687,13 +691,20 @@
     {# Registry-driven: every CONFIGURED curated book, in UI order. Crew Live leads
        and carries the ● real-money marker used everywhere else on the page. #}
     {% for a in accounts if a.curated %}
-    <div class="stat-card glance-card" data-tab="{{ a.tab }}" role="button" tabindex="0"
+    <div class="stat-card glance-card" data-tab="{{ a.tab }}" data-tag="{{ a.tag }}" role="button" tabindex="0"
          title="Show {{ a.label }} in the stats and chart"
          style="--acct:{{ a.color }};{% if not a.paper %}border-color:#6a3f52{% endif %}"
          onclick="glancePick(this)" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); glancePick(this); }">
       <div class="label" style="color:{{ a.color }}">{% if not a.paper %}● {% endif %}{{ a.label }}</div>
       <div class="value" id="glance{{ a.num }}">—</div>
       <div id="glance{{ a.num }}sub" style="font-size:0.68rem;color:#555;margin-top:4px">—</div>
+      <svg class="glance-halt" id="glance{{ a.num }}halt" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/>
+        <path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/>
+        <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>
+        <title></title>
+      </svg>
     </div>
     {% endfor %}
   </div>
@@ -4852,9 +4863,28 @@
       }));
     }
 
+    // Halt hand on each Today's P&L card. Max-loss wins over the profit lock if
+    // both somehow fired: the red one is the one that needs attention.
+    function updateGlanceHalts(data) {
+      const dl = new Set((data.daily_loss_accounts  || []).filter(a => a.halted).map(a => a.tag));
+      const pl = new Set((data.profit_lock_accounts || []).filter(a => a.halted).map(a => a.tag));
+      document.querySelectorAll('.glance-card[data-tag]').forEach(card => {
+        const hand = card.querySelector('.glance-halt');
+        if (!hand) return;
+        const tag = card.dataset.tag;
+        const kind = dl.has(tag) ? 'loss' : (pl.has(tag) ? 'lock' : '');
+        hand.classList.toggle('loss', kind === 'loss');
+        hand.classList.toggle('lock', kind === 'lock');
+        const t = hand.querySelector('title');
+        if (t) t.textContent = kind === 'loss' ? 'Halted: max daily loss hit'
+                             : kind === 'lock' ? 'Halted: profit lock tripped' : '';
+      });
+    }
+
     async function loadOpenPositionsTable() {
       try {
         const data = await fetch('/api/risk/status').then(r => r.json());
+        updateGlanceHalts(data);
         if (typeof data.max_hold_enforcement === 'boolean') updateMaxHoldBtn(data.max_hold_enforcement);
         // Curated books (TV Refined, Kairos Refined, Crew) stacked ABOVE the farms
         // (TV Farm, Kairos Farm). Stable sort keeps each group's existing order.
