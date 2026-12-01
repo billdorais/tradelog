@@ -3888,6 +3888,9 @@ app.register_blueprint(trade_context_bp)
 from routes.journal_daily import journal_daily_bp, start_scheduler as _start_journal_daily
 app.register_blueprint(journal_daily_bp)
 _start_journal_daily()
+# Weekly journal: each journal book's entry is written Friday 17:00 ET (own thread).
+from routes.journal_weekly import start_scheduler as _start_journal_weekly
+_start_journal_weekly()
 
 # Exit replay: real orders re-run on tick data, plus trail/stop what-ifs (off-hours job).
 from routes.exit_replay import exit_replay_bp
@@ -5514,19 +5517,25 @@ def routing_page():
     return render_template("routing.html", webhook_token=WEBHOOK_TOKEN)
 
 
-@app.route("/journal")
-def journal():
-    # The journal covers the curated books (Crew, Kairos Refined, TV Refined) —
-    # the farms are audition pools, not books you review week to week. Filtered by
-    # the registry so an unconfigured account doesn't render a dead tab. Ordered
-    # by the shared UI_ACCOUNT_ORDER so Crew leads across every page.
-    _curated = {"2", "3", "4"}
-    _accts = sorted(
+# The books with a weekly journal (Crew Live, Crew Paper, Kairos Refined, TV Refined) —
+# the farms are audition pools, not books you review week to week. The /journal tabs
+# and the Friday auto-journal (routes/journal_weekly.py) both read this.
+JOURNAL_ACCOUNTS = ("2", "3", "4", "6")
+
+
+def _journal_accounts():
+    """Configured journal books, in the shared UI order (Crew Live leads). Filtered by
+    the registry so an unconfigured account gets no dead tab and no Friday entry."""
+    return sorted(
         ({"num": n, "label": ACCOUNT_META[n]["label"], "color": ACCOUNT_META[n]["color"]}
-         for n in _curated if n in ACCOUNTS_BY_NUM and n in ACCOUNT_META),
+         for n in JOURNAL_ACCOUNTS if n in ACCOUNTS_BY_NUM and n in ACCOUNT_META),
         key=lambda a: _ui_account_rank(a["num"]),
     )
-    return render_template("journal.html", accounts=_accts)
+
+
+@app.route("/journal")
+def journal():
+    return render_template("journal.html", accounts=_journal_accounts())
 
 
 @app.route("/research")
