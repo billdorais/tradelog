@@ -495,3 +495,53 @@ def test_portfolio_marks_the_days_a_trade_hit_its_target():
     assert out["dates"] == ["2026-10-01", "2026-10-02", "2026-10-03"]
     assert out["series"][0]["target_hits"] == [1, 0, 0] and out["series"][1]["target_hits"] == [1, 0, 0]
     assert out["combined"]["target_hits"] == [2, 0, 0]
+
+
+# ── gap days ─────────────────────────────────────────────────────────────────
+# Prior close 118 (WARM). Today opens ~8% lower, covering shorts bounce it through the
+# 09:00-09:29 range high, then it slides all day: the bull trap from 2026-12-04.
+
+def _gap_down_day():
+    segs = [("06:00", "09:00", 109, 108.5), ("09:00", "09:30", 108.5, 108.5),
+            ("09:30", "09:45", 108.75, 111), ("09:45", "10:00", 111, 109),
+            ("10:00", "12:00", 109, 100), ("12:00", "16:00", 100, 100)]
+    return ("2026-03-03", segs, {"09:10": (108.5, 109, 108, 108.5)})
+
+
+def test_without_the_gap_rule_the_bounce_is_a_losing_long():
+    t = _run(_market(WARM, _gap_down_day()), trend_filter=False)["trades"]
+    assert [(x["side"], x["reason"]) for x in t] == [("long", "stop")]
+
+
+def test_on_a_gap_day_the_range_waits_and_the_slide_is_a_short():
+    t = _run(_market(WARM, _gap_down_day()), trend_filter=False, gap_pct=2, gap_delay=30)["trades"]
+    assert len(t) == 1
+    assert t[0]["side"] == "short" and t[0]["or_high"] >= 111 and t[0]["signal_time"] >= "10:00"
+
+
+def test_gap_pct_measures_from_the_prior_regular_close():
+    m = _market(WARM, _gap_down_day())
+    g = orb.gap_pct(m, date(2026, 3, 3), orb._hm("09:30"))
+    assert g == pytest.approx((108.5 - 118) / 118 * 100, abs=0.01)
+    assert orb.gap_pct(m, date(2026, 3, 2), orb._hm("09:30")) is None      # first day: no prior close
+
+
+def test_a_small_gap_keeps_the_normal_range():
+    t = _run(_market(WARM, _gap_down_day()), trend_filter=False, gap_pct=15)["trades"]
+    assert [x["side"] for x in t] == ["long"]                              # 8% gap < 15%: unchanged
+
+
+def test_live_waits_while_the_gap_range_is_still_forming():
+    m = _market(WARM, _gap_down_day())
+    p = orb.normalize_params({**FREE, "trend_filter": False, "gap_pct": 2})
+    asof = orb._day_ns(date(2026, 3, 3), orb._hm("09:50"))
+    sig = orb.day_signal(m, date(2026, 3, 3), p, asof_ns=asof)
+    assert sig["status"] == "waiting" and "10:00" in sig["reason"]
+
+
+def test_gap_params_are_checked():
+    with pytest.raises(ValueError):
+        orb.normalize_params({"gap_pct": 30})
+    with pytest.raises(ValueError):
+        orb.normalize_params({"gap_pct": 1, "gap_delay": 400})
+    assert orb.normalize_params({})["gap_pct"] == 0                        # off by default: old runs unchanged

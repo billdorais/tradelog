@@ -60,10 +60,11 @@ STALE_DATA_S = 180         # newest bar older than this → don't decide
 LATE_SIGNAL_S = 150        # a signal older than this (engine was down) is logged, not traded
 FLATTEN_RESEND_S = 45      # a sent close may take this long to fill before it is re-sent
 RECONCILE_AFTER = (16, 5)
-LIVE_PARAMS = ("trend_filter", "target_r", "last_entry", "forced_exit")
+LIVE_PARAMS = ("trend_filter", "target_r", "last_entry", "forced_exit", "gap_pct", "gap_delay")
 CREW_LIVE_BROKERS = ("alpaca-live-6", "alpaca-paper-6")
 
-_PARAMS = {"trend_filter": False, "target_r": 3.0, "last_entry": "10:30", "forced_exit": "15:55"}
+_PARAMS = {"trend_filter": False, "target_r": 3.0, "last_entry": "10:30", "forced_exit": "15:55",
+           "gap_pct": 0.0, "gap_delay": 30}
 DEFAULT_CONFIG = {
     "mode": "off",
     "tickers": [{"symbol": "QQQ", "group": "core"}, {"symbol": "GOOG", "group": "core"},
@@ -437,17 +438,20 @@ def fetch_bars(symbols, start: datetime, end: datetime | None = None, adjustment
 
 
 def bars_for(symbols, day: date, p: dict, now: datetime | None = None, book="8") -> dict:
-    """Today's closed 1-minute bars from the range start (plus trend warm-up when the filter
-    is on, fetched once a day), as {SYM: frame}. A bar still forming is dropped."""
+    """Today's closed 1-minute bars from the range start (plus earlier sessions, fetched once a
+    day, when the trend filter needs warm-up or the gap rule needs the prior close), as
+    {SYM: frame}. A bar still forming is dropped."""
     st = _st(book)
     start = datetime.combine(day, dtime(0, 0), ET) + timedelta(minutes=orb._hm(p["or_start"]))
     today = fetch_bars(symbols, start, now)
     out = {}
     with _state_lock:
         warm = dict(st["warm"]) if st["day"] == day else {}
-    need = [s for s in symbols if p["trend_filter"] and s not in warm]
+    use_warm = p["trend_filter"] or p.get("gap_pct", 0) > 0
+    need = [s for s in symbols if use_warm and s not in warm]
     if need:
-        w0 = datetime.combine(day - timedelta(days=orb.WARMUP_DAYS + 7), dtime(4, 0), ET)
+        back = orb.WARMUP_DAYS + 7 if p["trend_filter"] else 6      # gap rule: the prior session is enough
+        w0 = datetime.combine(day - timedelta(days=back), dtime(4, 0), ET)
         fetched = fetch_bars(need, w0, start, adjustment="all")
         warm.update(fetched)
         with _state_lock:
@@ -458,7 +462,7 @@ def bars_for(symbols, day: date, p: dict, now: datetime | None = None, book="8")
         df = today.get(s)
         if df is not None and now is not None:
             df = df[df.index <= cutoff]                 # bar starting in the last minute is still forming
-        parts = [x for x in (warm.get(s) if p["trend_filter"] else None, df) if x is not None and len(x)]
+        parts = [x for x in (warm.get(s) if use_warm else None, df) if x is not None and len(x)]
         out[s] = pd.concat(parts).sort_index() if parts else None
     return out
 
@@ -803,6 +807,8 @@ def _tick_book(now: datetime, book: str):
     # take no entry inside the app's early-close cutoff.
     close = _app()._session_close_min(day)
     fexit = min(fexit, close - 5)
+    if p["gap_pct"] > 0:
+        last += p["gap_delay"]          # a gap day's entries run later; day_signal decides per ticker
     if close < 16 * 60:
         last = min(last, close - _app().EARLY_CLOSE_ENTRY_STOP_MINS)
     in_flatten = fexit <= hm < close

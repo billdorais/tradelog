@@ -907,3 +907,29 @@ def test_the_trades_list_labels_orb_exits(monkeypatch):
     rows = got if isinstance(got, list) else got.get("trades") or got.get("fills") or []
     by = {f["order_id"]: f.get("strategy") for f in rows}
     assert by["e5f58af5-ad82-41c4-a201-cebb18c5f498"] == "SPCX_ORB" and by["ccee0e7e-3db8-49be-8597-6cd109d14181"] == "QQQ_ORB"
+
+
+# ── gap days ─────────────────────────────────────────────────────────────────
+
+def _with_prior_close(env, close):
+    """Friday's session ending at `close`, ahead of Monday's bars, for every ticker."""
+    fri = _day("2026-11-13", [("09:30", "16:00", close, close)])
+    fri.index = fri.index.tz_convert("UTC")
+    for s in list(env.frames):
+        env.frames[s] = pd.concat([fri, env.frames[s]]).sort_index()
+
+
+def test_gap_day_waits_past_the_normal_range_before_entering(env):
+    _with_prior_close(env, 130.0)                        # Monday ~7% lower: a gap day at 2%
+    cfg = _cfg(params={"gap_pct": 2, "gap_delay": 30})
+    assert cfg["params"]["gap_pct"] == 2.0 and cfg["params"]["gap_delay"] == 30
+    L.scan(_at(9, 45, 5), cfg)
+    assert env.broker._trading.submitted == []           # the 09:40 breakout is inside the longer range
+    assert _row("QQQ") is None                           # still waiting, not decided
+
+
+def test_no_gap_trades_as_before_with_the_rule_on(env):
+    _with_prior_close(env, 120.5)                        # flat open: the rule doesn't apply
+    cfg = _cfg(params={"gap_pct": 2})
+    L.scan(_at(9, 45, 5), cfg)
+    assert len(env.broker._trading.submitted) == 1

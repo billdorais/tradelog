@@ -15,6 +15,9 @@ Rules (defaults; every one is a parameter, see DEFAULTS):
   - Stop: the opposite side of the range. Risk = |entry − stop| from the ACTUAL fill.
   - Target: entry ± target_r × risk. Exit at target, stop, or 15:55 ET, whichever first.
     No overnight positions.
+  - Gap days (off unless gap_pct > 0): if the price at the range end is gap_pct % or more
+    from the prior session's close, the range end and the last entry both move gap_delay
+    minutes later, so the bounce right after a big gap is part of the range.
 
 Simulation is on the finest bars supplied (1-minute recommended). When one bar touches
 both the stop and the target and the order is unknown, the stop is assumed to come
@@ -70,6 +73,12 @@ DEFAULTS = {
     # price reached, never below the entry. trail_r == be_at_r = "trail from breakeven".
     "be_at_r": 0.0,
     "trail_r": 0.0,
+    # Gap days (0 = off). When the price at the range end is gap_pct % or more away from
+    # the prior session's 16:00 close, the opening range runs gap_delay minutes longer and
+    # the last entry moves by the same amount. The post-gap bounce (shorts covering after
+    # a gap down) then sits INSIDE the range instead of triggering a false breakout.
+    "gap_pct": 0.0,
+    "gap_delay": 30,
 }
 
 TARGET_GRID = (2.5, 3.0, 3.5, 4.0)
@@ -98,9 +107,9 @@ def normalize_params(p: dict | None) -> dict:
     try:
         for k in ("or_start", "or_end", "last_entry", "forced_exit"):
             out[k] = _fmt_hm(_hm(out[k]))
-        for k in ("breakout_tf", "trend_tf", "fast_sma", "slow_sma", "max_trades_per_day", "contracts"):
+        for k in ("breakout_tf", "trend_tf", "fast_sma", "slow_sma", "max_trades_per_day", "contracts", "gap_delay"):
             out[k] = int(out[k])
-        for k in ("target_r", "slippage_ticks", "be_at_r", "trail_r"):
+        for k in ("target_r", "slippage_ticks", "be_at_r", "trail_r", "gap_pct"):
             out[k] = float(out[k])
         if out["commission"] is not None:
             out["commission"] = float(out["commission"])
@@ -121,6 +130,10 @@ def normalize_params(p: dict | None) -> dict:
         raise ValueError("be_at_r and trail_r must be between 0 and 10 R (0 = off)")
     if out["trail_r"] > 0 and out["be_at_r"] <= 0:
         raise ValueError("trail_r needs be_at_r: the trail starts when breakeven arms")
+    if not 0 <= out["gap_pct"] <= 20 or not 5 <= out["gap_delay"] <= 120:
+        raise ValueError("gap_pct must be 0-20 % (0 = off) and gap_delay 5-120 minutes")
+    if out["gap_pct"] > 0 and _hm(out["last_entry"]) + out["gap_delay"] >= _hm(out["forced_exit"]):
+        raise ValueError("on a gap day the last entry (moved by gap_delay) must still be before forced_exit")
     if out["stop"] not in ("opposite", "midpoint"):
         raise ValueError("stop must be opposite or midpoint")
     if out["same_bar"] not in ("stop_first", "target_first"):
@@ -298,7 +311,32 @@ def _signal_ctx(m: Market, p: dict) -> dict:
     return {"bk": m.candles(p["breakout_tf"]), "tr": m.candles(p["trend_tf"]),
             "fast": m.sma(p["trend_tf"], p["fast_sma"]), "slow": m.sma(p["trend_tf"], p["slow_sma"]),
             "or0": or0, "or1": or1, "last_entry": _hm(p["last_entry"]),
-            "min_or_bars": max(1, math.ceil(0.5 * (or1 - or0) / m.base_min))}
+            "min_or_bars": max(1, math.ceil(0.5 * (or1 - or0) / m.base_min)),
+            "day_pos": {d: i for i, d in enumerate(m.days)}}
+
+
+SESSION_CLOSE = 16 * 60
+
+
+def gap_pct(m: Market, d: date, at_min: int, ctx: dict | None = None) -> float | None:
+    """Signed % from the prior session's close (its last bar starting before 16:00) to the
+    close of d's last bar starting before at_min. None when either side has no bars, e.g.
+    the first day of the data or a live frame without the prior session."""
+    pos = (ctx or {}).get("day_pos") or {x: i for i, x in enumerate(m.days)}
+    k = pos.get(d)
+    if not k or d not in m._day_rng:
+        return None
+    i0, i1 = m._day_rng[d]
+    j = i0 + int(np.searchsorted(m._mins[i0:i1], at_min)) - 1
+    if j < i0:
+        return None
+    for back in range(k - 1, max(-1, k - 6), -1):           # skip a prior date with no regular bars
+        p0, p1 = m._day_rng[m.days[back]]
+        q = p0 + int(np.searchsorted(m._mins[p0:p1], SESSION_CLOSE)) - 1
+        if q >= p0 and m._mins[q] >= 9 * 60 + 30:
+            prev = float(m._c[q])
+            return (float(m._c[j]) - prev) / prev * 100 if prev > 0 else None
+    return None
 
 
 def _day_ns(d: date, minutes: int) -> int:
@@ -321,14 +359,28 @@ def day_signal(m: Market, d: date, p: dict, ctx: dict | None = None,
       {"status": "waiting", ...}    asof_ns only: the range or the last entry time isn't reached yet
     """
     ctx = ctx or _signal_ctx(m, p)
-    if asof_ns is not None and asof_ns < _day_ns(d, ctx["or1"]):
+    or1, last_entry = ctx["or1"], ctx["last_entry"]
+    if asof_ns is not None and asof_ns < _day_ns(d, or1):
         return {"status": "waiting", "reason": "range still forming"}
     if d not in m._day_rng:
         return {"status": "skip", "reason": "no_range_data"}
+    gap = gap_pct(m, d, or1, ctx) if p.get("gap_pct", 0) > 0 else None
+    if gap is not None and abs(gap) >= p["gap_pct"]:
+        or1, last_entry = or1 + p["gap_delay"], last_entry + p["gap_delay"]
+        if asof_ns is not None and asof_ns < _day_ns(d, or1):
+            return {"status": "waiting", "reason": f"gap {gap:+.1f}%: range extended to {_fmt_hm(or1)}",
+                    "gap": round(gap, 2)}
+        res = _day_signal_in(m, d, p, ctx, after_ns, asof_ns, or1, last_entry)
+        res["gap"], res["gap_day"] = round(gap, 2), True
+        return res
+    return _day_signal_in(m, d, p, ctx, after_ns, asof_ns, or1, last_entry)
+
+
+def _day_signal_in(m, d, p, ctx, after_ns, asof_ns, or1, last_entry):
     i0, i1 = m._day_rng[d]
     t, h, l, mins = m._t, m._h, m._l, m._mins
     dm = mins[i0:i1]
-    in_or = np.nonzero((dm >= ctx["or0"]) & (dm < ctx["or1"]))[0]
+    in_or = np.nonzero((dm >= ctx["or0"]) & (dm < or1))[0]
     if len(in_or) < ctx["min_or_bars"]:
         return {"status": "skip", "reason": "no_range_data"}
     hi, lo = float(h[i0 + in_or].max()), float(l[i0 + in_or].min())
@@ -341,7 +393,7 @@ def day_signal(m: Market, d: date, p: dict, ctx: dict | None = None,
     cb = np.searchsorted(bk["start"], t[i1 - 1], side="right")
     reason = "no_breakout"
     for k in range(ca, cb):
-        if not (bk["mins"][k] >= ctx["or1"] and bk["mins"][k] + tf <= ctx["last_entry"]):
+        if not (bk["mins"][k] >= or1 and bk["mins"][k] + tf <= last_entry):
             continue
         if after_ns is not None and bk["start"][k] < after_ns:
             continue
@@ -367,7 +419,7 @@ def day_signal(m: Market, d: date, p: dict, ctx: dict | None = None,
                         "close": cl, "decide_ns": decide}
         return {"status": "signal", "side": side, "hi": hi, "lo": lo, "close": cl, "decide_ns": decide,
                 "candle_start_ns": int(bk["start"][k]), "trend": trend}
-    if asof_ns is not None and asof_ns < _day_ns(d, ctx["last_entry"]):
+    if asof_ns is not None and asof_ns < _day_ns(d, last_entry):
         return {"status": "waiting", "reason": "no breakout yet", "hi": hi, "lo": lo}
     return {"status": "skip", "reason": reason, "hi": hi, "lo": lo}
 
