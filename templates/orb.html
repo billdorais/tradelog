@@ -113,6 +113,8 @@
         <div class="fld"><span class="lbl">Last entry</span><input class="f" type="time" id="l6Last"></div>
         <div class="fld" title="Gap day: when the price at the range end is this % or more from the prior close, the range runs longer so the post-gap bounce stays inside it. 0 = off."><span class="lbl">Gap day at (%)</span><input class="f" type="number" id="l6GapPct" step="0.25" min="0" max="20" placeholder="off" style="width:72px"></div>
         <div class="fld" title="Minutes added to the range end and the last entry on a gap day."><span class="lbl">Gap wait (min)</span><input class="f" type="number" id="l6GapDelay" step="5" min="5" max="120" style="width:72px"></div>
+        <div class="fld" title="Which gaps count: both directions, or only gaps down."><span class="lbl">Gap direction</span><select class="f" id="l6GapDir"><option value="both">Up or down</option><option value="down">Down only</option></select></div>
+        <div class="fld" title="Wait: the range runs longer on a gap day. Block: normal range, but a breakout against the gap (a long after a gap down) is ignored."><span class="lbl">On a gap day</span><select class="f" id="l6GapAct"><option value="wait">Wait</option><option value="block">Block the fade</option></select></div>
         <label class="chk"><input type="checkbox" id="l6Trend"> Trend filter</label>
         <button class="btn go" id="l6Save">Save settings</button>
         <span class="status" id="l6Status"></span>
@@ -140,6 +142,8 @@
         <div class="fld"><span class="lbl">Last entry</span><input class="f" type="time" id="liveLast"></div>
         <div class="fld" title="Gap day: when the price at the range end is this % or more from the prior close, the range runs longer so the post-gap bounce stays inside it. 0 = off."><span class="lbl">Gap day at (%)</span><input class="f" type="number" id="liveGapPct" step="0.25" min="0" max="20" placeholder="off" style="width:72px"></div>
         <div class="fld" title="Minutes added to the range end and the last entry on a gap day."><span class="lbl">Gap wait (min)</span><input class="f" type="number" id="liveGapDelay" step="5" min="5" max="120" style="width:72px"></div>
+        <div class="fld" title="Which gaps count: both directions, or only gaps down."><span class="lbl">Gap direction</span><select class="f" id="liveGapDir"><option value="both">Up or down</option><option value="down">Down only</option></select></div>
+        <div class="fld" title="Wait: the range runs longer on a gap day. Block: normal range, but a breakout against the gap (a long after a gap down) is ignored."><span class="lbl">On a gap day</span><select class="f" id="liveGapAct"><option value="wait">Wait</option><option value="block">Block the fade</option></select></div>
         <label class="chk"><input type="checkbox" id="liveTrend"> Trend filter</label>
         <button class="btn go" id="liveSave">Save settings</button>
         <span class="status" id="liveStatus"></span>
@@ -236,6 +240,8 @@
         <div class="fld"><span class="lbl">Slow SMA</span><input class="f" type="number" id="slow_sma"></div>
         <div class="fld" title="Gap day: when the price at the range end is this % or more from the prior close, the range runs longer so the post-gap bounce stays inside it. 0 = off."><span class="lbl">Gap day at (%)</span><input class="f" type="number" step="0.25" id="gap_pct" placeholder="0 = off"></div>
         <div class="fld" title="Minutes added to the range end and the last entry on a gap day."><span class="lbl">Gap wait (min)</span><input class="f" type="number" step="5" id="gap_delay"></div>
+        <div class="fld" title="Which gaps count: both directions, or only gaps down."><span class="lbl">Gap direction</span><select class="f" id="gap_dir"><option value="both">Up or down</option><option value="down">Down only</option></select></div>
+        <div class="fld" title="Wait: the range runs longer on a gap day. Block: normal range, but a breakout against the gap (a long after a gap down) is ignored."><span class="lbl">On a gap day</span><select class="f" id="gap_action"><option value="wait">Wait</option><option value="block">Block the fade</option></select></div>
       </div>
       <div class="row">
         <div class="fld"><span class="lbl">Target (R)</span><input class="f" type="number" step="0.25" id="target_r"></div>
@@ -282,7 +288,7 @@
   const _cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
   const PARAM_IDS = ['or_start','or_end','last_entry','forced_exit','breakout_tf','trend_tf','fast_sma','slow_sma','target_r',
                      'stop','max_trades_per_day','same_bar','contracts','slippage_ticks','commission','trend_filter','retry_after_filter',
-                     'gap_pct','gap_delay'];
+                     'gap_pct','gap_delay','gap_dir','gap_action'];
   let META = null, DATASETS = [], _poll = null, _charts = {};
 
   function _iso(d) { return d.toISOString().slice(0, 10); }
@@ -586,6 +592,7 @@
     bq(B, 'Target').value = cfg.params.target_r; bq(B, 'Last').value = cfg.params.last_entry;
     bq(B, 'Trend').checked = !!cfg.params.trend_filter;
     bq(B, 'GapPct').value = cfg.params.gap_pct ? cfg.params.gap_pct : ''; bq(B, 'GapDelay').value = cfg.params.gap_delay;
+    bq(B, 'GapDir').value = cfg.params.gap_dir || 'both'; bq(B, 'GapAct').value = cfg.params.gap_action || 'wait';
   }
 
   function liveModeButtons(B) {
@@ -613,7 +620,8 @@
     return { tickers: [...core.map(symbol => ({ symbol, group: 'core' })), ...watch.map(symbol => ({ symbol, group: 'watch' }))],
              risk: bq(B, 'Risk').value, cap: bq(B, 'Cap').value || null,
              params: { target_r: bq(B, 'Target').value, last_entry: bq(B, 'Last').value, trend_filter: bq(B, 'Trend').checked,
-                       gap_pct: bq(B, 'GapPct').value || 0, gap_delay: bq(B, 'GapDelay').value } };
+                       gap_pct: bq(B, 'GapPct').value || 0, gap_delay: bq(B, 'GapDelay').value,
+                       gap_dir: bq(B, 'GapDir').value, gap_action: bq(B, 'GapAct').value } };
   }
 
   function livePreflight(d) {

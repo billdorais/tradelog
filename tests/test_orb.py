@@ -545,3 +545,36 @@ def test_gap_params_are_checked():
     with pytest.raises(ValueError):
         orb.normalize_params({"gap_pct": 1, "gap_delay": 400})
     assert orb.normalize_params({})["gap_pct"] == 0                        # off by default: old runs unchanged
+
+
+def test_block_ignores_the_bounce_long_and_takes_the_slide_short():
+    t = _run(_market(WARM, _gap_down_day()), trend_filter=False, gap_pct=2, gap_action="block")["trades"]
+    assert len(t) == 1 and t[0]["side"] == "short"
+    assert (t[0]["or_low"], t[0]["or_high"]) == (108.0, 109.0)              # the normal 09:00-09:29 range
+
+
+def _gap_up_day():
+    segs = [("06:00", "09:00", 127, 127.5), ("09:00", "09:30", 127.5, 127.5),
+            ("09:30", "09:45", 127.25, 125), ("09:45", "12:00", 125, 135), ("12:00", "16:00", 135, 135)]
+    return ("2026-03-03", segs, {"09:10": (127.5, 128, 127, 127.5)})
+
+
+def test_down_only_leaves_a_gap_up_alone():
+    m = _market(WARM, _gap_up_day())                                         # +8% gap up
+    both = _run(m, trend_filter=False, gap_pct=2, gap_action="block")["trades"]
+    down = _run(m, trend_filter=False, gap_pct=2, gap_action="block", gap_dir="down")["trades"]
+    plain = _run(m, trend_filter=False)["trades"]
+    assert [x["side"] for x in plain] == ["short"]                           # the dip below the range
+    assert [x["side"] for x in down] == ["short"]                            # down-only: unchanged
+    assert [x["side"] for x in both] == ["long"]                             # both: the fade is blocked
+
+
+def test_down_only_still_acts_on_a_gap_down():
+    t = _run(_market(WARM, _gap_down_day()), trend_filter=False, gap_pct=2, gap_dir="down")["trades"]
+    assert [x["side"] for x in t] == ["short"]
+
+
+def test_bad_gap_dir_or_action_is_refused():
+    for bad in ({"gap_dir": "up"}, {"gap_action": "skip"}):
+        with pytest.raises(ValueError):
+            orb.normalize_params(bad)

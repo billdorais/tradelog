@@ -60,11 +60,12 @@ STALE_DATA_S = 180         # newest bar older than this → don't decide
 LATE_SIGNAL_S = 150        # a signal older than this (engine was down) is logged, not traded
 FLATTEN_RESEND_S = 45      # a sent close may take this long to fill before it is re-sent
 RECONCILE_AFTER = (16, 5)
-LIVE_PARAMS = ("trend_filter", "target_r", "last_entry", "forced_exit", "gap_pct", "gap_delay")
+LIVE_PARAMS = ("trend_filter", "target_r", "last_entry", "forced_exit", "gap_pct", "gap_delay",
+               "gap_dir", "gap_action")
 CREW_LIVE_BROKERS = ("alpaca-live-6", "alpaca-paper-6")
 
 _PARAMS = {"trend_filter": False, "target_r": 3.0, "last_entry": "10:30", "forced_exit": "15:55",
-           "gap_pct": 0.0, "gap_delay": 30}
+           "gap_pct": 0.0, "gap_delay": 30, "gap_dir": "both", "gap_action": "wait"}
 DEFAULT_CONFIG = {
     "mode": "off",
     "tickers": [{"symbol": "QQQ", "group": "core"}, {"symbol": "GOOG", "group": "core"},
@@ -807,7 +808,7 @@ def _tick_book(now: datetime, book: str):
     # take no entry inside the app's early-close cutoff.
     close = _app()._session_close_min(day)
     fexit = min(fexit, close - 5)
-    if p["gap_pct"] > 0:
+    if p["gap_pct"] > 0 and p["gap_action"] == "wait":
         last += p["gap_delay"]          # a gap day's entries run later; day_signal decides per ticker
     if close < 16 * 60:
         last = min(last, close - _app().EARLY_CLOSE_ENTRY_STOP_MINS)

@@ -381,7 +381,8 @@ _VARIANT_SKIP = {"trend_filter", "contracts", "commission"}
 _VARIANT_NAMES = {"target_r": "{}R target", "or_start": "range from {}", "or_end": "range to {}",
                   "last_entry": "last entry {}", "forced_exit": "exit {}", "stop": "{} stop",
                   "same_bar": "{}", "slippage_ticks": "{} tick slip",
-                  "gap_pct": "gap day at {}%", "gap_delay": "gap wait {}m"}
+                  "gap_pct": "gap day at {}%", "gap_delay": "gap wait {}m",
+                  "gap_dir": "gaps {} only", "gap_action": "gap {}"}
 
 
 def _run_label(cfg: dict) -> str:

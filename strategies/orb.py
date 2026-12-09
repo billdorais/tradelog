@@ -16,8 +16,10 @@ Rules (defaults; every one is a parameter, see DEFAULTS):
   - Target: entry ± target_r × risk. Exit at target, stop, or 15:55 ET, whichever first.
     No overnight positions.
   - Gap days (off unless gap_pct > 0): if the price at the range end is gap_pct % or more
-    from the prior session's close, the range end and the last entry both move gap_delay
-    minutes later, so the bounce right after a big gap is part of the range.
+    from the prior session's close (gap_dir "down": only below it), then with gap_action
+    "wait" the range end and the last entry both move gap_delay minutes later, so the bounce
+    right after a big gap is part of the range; with "block" the range is normal but a
+    breakout against the gap (a long after a gap down) is ignored.
 
 Simulation is on the finest bars supplied (1-minute recommended). When one bar touches
 both the stop and the target and the order is unknown, the stop is assumed to come
@@ -79,6 +81,11 @@ DEFAULTS = {
     # a gap down) then sits INSIDE the range instead of triggering a false breakout.
     "gap_pct": 0.0,
     "gap_delay": 30,
+    "gap_dir": "both",           # both | down: which gaps count
+    # wait: the range runs gap_delay minutes longer (above). block: the normal range, but a
+    # breakout AGAINST the gap (a long after a gap down) is ignored and the scan goes on
+    # for one with it.
+    "gap_action": "wait",
 }
 
 TARGET_GRID = (2.5, 3.0, 3.5, 4.0)
@@ -132,7 +139,10 @@ def normalize_params(p: dict | None) -> dict:
         raise ValueError("trail_r needs be_at_r: the trail starts when breakeven arms")
     if not 0 <= out["gap_pct"] <= 20 or not 5 <= out["gap_delay"] <= 120:
         raise ValueError("gap_pct must be 0-20 % (0 = off) and gap_delay 5-120 minutes")
-    if out["gap_pct"] > 0 and _hm(out["last_entry"]) + out["gap_delay"] >= _hm(out["forced_exit"]):
+    if out["gap_dir"] not in ("both", "down") or out["gap_action"] not in ("wait", "block"):
+        raise ValueError("gap_dir must be both or down, gap_action wait or block")
+    if (out["gap_pct"] > 0 and out["gap_action"] == "wait"
+            and _hm(out["last_entry"]) + out["gap_delay"] >= _hm(out["forced_exit"])):
         raise ValueError("on a gap day the last entry (moved by gap_delay) must still be before forced_exit")
     if out["stop"] not in ("opposite", "midpoint"):
         raise ValueError("stop must be opposite or midpoint")
@@ -365,7 +375,12 @@ def day_signal(m: Market, d: date, p: dict, ctx: dict | None = None,
     if d not in m._day_rng:
         return {"status": "skip", "reason": "no_range_data"}
     gap = gap_pct(m, d, or1, ctx) if p.get("gap_pct", 0) > 0 else None
-    if gap is not None and abs(gap) >= p["gap_pct"]:
+    if gap is not None and (-gap if p.get("gap_dir") == "down" else abs(gap)) >= p["gap_pct"]:
+        if p.get("gap_action") == "block":
+            res = _day_signal_in(m, d, p, ctx, after_ns, asof_ns, or1, last_entry,
+                                 block_side=1 if gap < 0 else -1)
+            res["gap"], res["gap_day"] = round(gap, 2), True
+            return res
         or1, last_entry = or1 + p["gap_delay"], last_entry + p["gap_delay"]
         if asof_ns is not None and asof_ns < _day_ns(d, or1):
             return {"status": "waiting", "reason": f"gap {gap:+.1f}%: range extended to {_fmt_hm(or1)}",
@@ -376,7 +391,7 @@ def day_signal(m: Market, d: date, p: dict, ctx: dict | None = None,
     return _day_signal_in(m, d, p, ctx, after_ns, asof_ns, or1, last_entry)
 
 
-def _day_signal_in(m, d, p, ctx, after_ns, asof_ns, or1, last_entry):
+def _day_signal_in(m, d, p, ctx, after_ns, asof_ns, or1, last_entry, block_side=0):
     i0, i1 = m._day_rng[d]
     t, h, l, mins = m._t, m._h, m._l, m._mins
     dm = mins[i0:i1]
@@ -401,7 +416,7 @@ def _day_signal_in(m, d, p, ctx, after_ns, asof_ns, or1, last_entry):
             break                                   # not closed yet: decided below
         cl = float(bk["close"][k])
         side = 1 if cl > hi else -1 if cl < lo else 0
-        if not side:
+        if not side or side == block_side:          # block_side: a gap day's fade (gap rule)
             continue
         decide = int(bk["end"][k])
         # Last trend candle COMPLETED by the decision time (its end <= decide).
