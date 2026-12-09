@@ -362,10 +362,14 @@ ACCOUNT_META = {
     # (broker-side bracket stop + target, flat at 15:55), so Kairos' own exit machinery
     # must leave its positions alone — the max-hold recovery matches open positions to
     # rules BY TICKER across accounts and would otherwise close an ORB GOOG trade on a
-    # Kairos GOOG rule's 10-minute timer. No gates, no profit lock, no loss guard: the
-    # point is to measure the strategy exactly as backtested.
+    # Kairos GOOG rule's 10-minute timer. No entry gates and no loss guard: the point is
+    # to measure the strategy as backtested. The profit lock is the user's exception
+    # (2026-12-03), as on Kairos Select: it only acts once the book is up a step on the
+    # day, and routes/orb_live.py refuses new ORB entries while it (or a manual halt)
+    # holds. With flatten-on-breach it closes the brackets early, so a halted day's
+    # trades stop matching the backtest's; the reconcile still records what happened.
     "8": {"tag": "alpaca8", "label": "ORB Paper",      "color": "#F0A35E", "glance": True, "curated": False,
-          "daytype_gate": False, "reversal_gate": False, "retest": False, "auto_source": False, "profit_lock": False, "reversal_side": None, "daily_loss_guard": False,
+          "daytype_gate": False, "reversal_gate": False, "retest": False, "auto_source": False, "profit_lock": True, "reversal_side": None, "daily_loss_guard": False,
           "self_managed": True},
 }
 MAX_ALPACA_ACCOUNTS = 8   # how many ALPACA_KEY{N} slots to scan at startup
@@ -3897,6 +3901,9 @@ from routes.exit_replay import exit_replay_bp
 app.register_blueprint(exit_replay_bp)
 from routes.entry_replay import entry_replay_bp
 app.register_blueprint(entry_replay_bp)
+# Crew Live results: the real-money book by family (ORB / Camarilla), strategy and ticker.
+from routes.crew_live_results import crew_live_results_bp
+app.register_blueprint(crew_live_results_bp)
 # ORB replay: Nasdaq opening-range breakout backtest. Replay only, no order routing.
 from routes.orb_replay import orb_replay_bp
 app.register_blueprint(orb_replay_bp)
@@ -12241,12 +12248,15 @@ def set_account_gates():
         # Keep any per-ticker exemption: inheriting the shared ON/OFF decision and
         # exempting one ticker from it are independent choices, and the common case
         # is exactly that pairing.
-        _keep = (acct.get("daytype") or {}).get("exempt_tickers")
+        _old = acct.get("daytype") or {}
         acct.pop("daytype", None)
+        _keep = {k: _old[k] for k in ("exempt_tickers", "exempt_strategies") if _old.get(k)}
         if _keep:
-            acct["daytype"] = {"exempt_tickers": _keep}
+            acct["daytype"] = _keep
     elif dt in ("on", "off"):
-        _d = {"enabled": dt == "on"}
+        _old = acct.get("daytype") or {}
+        _d = {"enabled": dt == "on",
+              **{k: _old[k] for k in ("exempt_tickers", "exempt_strategies") if _old.get(k)}}
         _ok = data.get("breakout_ok_days")
         if isinstance(_ok, list) and _ok:
             _d["breakout_ok_days"] = [str(x) for x in _ok]
@@ -12319,6 +12329,22 @@ def set_account_gates():
             acct["daytype"] = {**(acct.get("daytype") or {}), "exempt_tickers": _dx}
         elif acct.get("daytype"):
             acct["daytype"].pop("exempt_tickers", None)
+            if not acct["daytype"]:
+                acct.pop("daytype", None)
+
+    if "daytype_exempt_strategies" in data:
+        _ds = data.get("daytype_exempt_strategies") or ""
+        if isinstance(_ds, str):
+            _ds = _ds.replace("\n", ",").split(",")
+        _ds = sorted({str(s).strip().upper() for s in _ds if str(s).strip()})
+        _bad = [s for s in _ds if not all(c.isalnum() or c == "_" for c in s) or "_" not in s]
+        if _bad:
+            return jsonify({"error": f"not a strategy name: {', '.join(_bad)} "
+                                     f"(use the full name, e.g. INTC_CAM_BREAKOUT_R3S3_V02_5MIN)"}), 400
+        if _ds:
+            acct["daytype"] = {**(acct.get("daytype") or {}), "exempt_strategies": _ds}
+        elif acct.get("daytype"):
+            acct["daytype"].pop("exempt_strategies", None)
             if not acct["daytype"]:
                 acct.pop("daytype", None)
 
@@ -17252,6 +17278,9 @@ def _gate_state(tag):
     _dx = sorted(_daytype_exempt_tickers(tag))
     if _dx and on:
         _d += f" · {', '.join(_dx)} exempt (every day)"
+    _ds = sorted(_daytype_exempt_strategies(tag))
+    if _ds and on:
+        _d += f" · {', '.join(_ds)} exempt (every day)"
     if rev_on:
         _d += f" · reversals only on {', '.join(sorted(DAYTYPE_REVERSAL_OK_DAYS))} days"
     out["day-type"] = (on or rev_on, _d, src)
@@ -22888,6 +22917,17 @@ def _daytype_exempt_tickers(account: str):
     return {str(t).strip().upper() for t in raw if str(t).strip()}
 
 
+def _daytype_exempt_strategies(account: str):
+    """Strategy slugs this book trades on EVERY day type: a per-strategy version of
+    _daytype_exempt_tickers. A ticker exemption also frees any other strategy on that
+    ticker the book may trade later; this frees exactly one strategy. Stored as
+    GATES_BY_ACCOUNT[tag].daytype.exempt_strategies."""
+    raw = ((_account_gate_overrides(account).get("daytype") or {}).get("exempt_strategies") or [])
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    return {str(s).strip().upper() for s in raw if str(s).strip()}
+
+
 def _daytype_gate_block(strategy: str, ticker: str, date: str, account_tag: str):
     """Day-type entry gate. Returns (blocked: bool, reason: str).
 
@@ -22902,6 +22942,8 @@ def _daytype_gate_block(strategy: str, ticker: str, date: str, account_tag: str)
     # exempt name trades every day type, so the classification is irrelevant to it.
     if ticker and str(ticker).strip().upper() in _daytype_exempt_tickers(account_tag):
         return False, ""
+    if su and su in _daytype_exempt_strategies(account_tag):
+        return False, ""                     # this one strategy trades every day type
     _dov = _account_gate_overrides(account_tag).get("daytype")
     if "BREAKOUT" in su:
         # Only an override that actually states on/off takes over the shared gate.

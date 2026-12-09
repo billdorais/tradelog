@@ -211,6 +211,7 @@
       <a href="/journal" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#128221; Journal</a>
       <a href="/simulate" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#127916; Replay</a>
       <a href="/orb" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#128230; ORB Backtest</a>
+      <a href="/crew-live" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#128176; Crew Live Results</a>
         <a href="/strategy-explorer" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#128202; Strategy Explorer</a>
         <a href="/tickers" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#127991; Ticker Breakdown</a>
         <a href="/farms" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#127793; Farm Leaders</a>
@@ -729,6 +730,13 @@
             <input class="risk-input" id="crewDaytypeExempt" type="text" placeholder="e.g. AAPL"
                    style="width:260px" oninput="_crewGatesDirty=true"
                    title="These tickers take breakout entries on Inside/Neutral days too, on both Crew books. Everything else obeys the day-type gate.">
+          </div>
+          <div class="risk-label" style="margin-top:8px">Strategies that trade on every day type
+            <span style="color:#666;font-size:0.68rem">full strategy names, comma-separated: only these strategies skip the day-type gate</span></div>
+          <div class="risk-input-row">
+            <input class="risk-input" id="crewDaytypeExemptStrats" type="text" placeholder="e.g. INTC_CAM_BREAKOUT_R3S3_V02_5MIN"
+                   style="width:420px" oninput="_crewGatesDirty=true"
+                   title="Like the ticker field, but for one strategy: other strategies on the same ticker still obey the day-type gate. Crew Live is real money.">
           </div>
           <div class="risk-hint" style="margin-top:6px">The gate reads the MARKET's day. A name with its own liquidity can expand on a day the classification calls Inside. Blank = every ticker obeys it.</div>
           <div class="risk-label">RVOL gate (breakouts) <span style="color:#666;font-size:0.68rem">Crew is normally ungated — opt in here with its own min / short-cap</span></div>
@@ -1541,6 +1549,9 @@
       const _cdx = document.getElementById('crewDaytypeExempt');
       if (_cdx && document.activeElement !== _cdx)
         _cdx.value = ((cg.daytype || {}).exempt_tickers || []).join(', ');
+      const _cds = document.getElementById('crewDaytypeExemptStrats');
+      if (_cds && document.activeElement !== _cds)
+        _cds.value = ((cg.daytype || {}).exempt_strategies || []).join(', ');
       }
 
       // Per-position stop status badge
@@ -2034,6 +2045,7 @@
       hours_windows: _collectHoursRows('crewHoursRows'),
       hours_exempt:   document.getElementById('crewHoursExempt').value,
       daytype_exempt: document.getElementById('crewDaytypeExempt').value,
+      daytype_exempt_strategies: document.getElementById('crewDaytypeExemptStrats').value,
     };
     if (st) { st.style.color = '#888'; st.textContent = 'saving…'; }
     try {
