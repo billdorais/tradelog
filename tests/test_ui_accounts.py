@@ -39,7 +39,7 @@ _PAGES = {
     "/analysis":    'id="src-alpaca6"',
     "/diagnostics": '<option value="alpaca6">',
     "/review":      '<option value="6"',
-    "/simulate":    "Crew Live",
+    "/simulate":    "Crew Live (account 6)",   # the dropdown option, not the menu's "Crew Live Results"
 }
 # /routing is deliberately absent. Its broker dropdown lists every POSSIBLE target,
 # not the configured ones — a rule may reference a broker this deploy has no keys

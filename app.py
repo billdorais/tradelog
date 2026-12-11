@@ -362,10 +362,14 @@ ACCOUNT_META = {
     # (broker-side bracket stop + target, flat at 15:55), so Kairos' own exit machinery
     # must leave its positions alone — the max-hold recovery matches open positions to
     # rules BY TICKER across accounts and would otherwise close an ORB GOOG trade on a
-    # Kairos GOOG rule's 10-minute timer. No gates, no profit lock, no loss guard: the
-    # point is to measure the strategy exactly as backtested.
+    # Kairos GOOG rule's 10-minute timer. No entry gates and no loss guard: the point is
+    # to measure the strategy as backtested. The profit lock is the user's exception
+    # (2026-12-03), as on Kairos Select: it only acts once the book is up a step on the
+    # day, and routes/orb_live.py refuses new ORB entries while it (or a manual halt)
+    # holds. With flatten-on-breach it closes the brackets early, so a halted day's
+    # trades stop matching the backtest's; the reconcile still records what happened.
     "8": {"tag": "alpaca8", "label": "ORB Paper",      "color": "#F0A35E", "glance": True, "curated": False,
-          "daytype_gate": False, "reversal_gate": False, "retest": False, "auto_source": False, "profit_lock": False, "reversal_side": None, "daily_loss_guard": False,
+          "daytype_gate": False, "reversal_gate": False, "retest": False, "auto_source": False, "profit_lock": True, "reversal_side": None, "daily_loss_guard": False,
           "self_managed": True},
 }
 MAX_ALPACA_ACCOUNTS = 8   # how many ALPACA_KEY{N} slots to scan at startup
@@ -3897,6 +3901,9 @@ from routes.exit_replay import exit_replay_bp
 app.register_blueprint(exit_replay_bp)
 from routes.entry_replay import entry_replay_bp
 app.register_blueprint(entry_replay_bp)
+# Crew Live results: the real-money book by family (ORB / Camarilla), strategy and ticker.
+from routes.crew_live_results import crew_live_results_bp
+app.register_blueprint(crew_live_results_bp)
 # ORB replay: Nasdaq opening-range breakout backtest. Replay only, no order routing.
 from routes.orb_replay import orb_replay_bp
 app.register_blueprint(orb_replay_bp)

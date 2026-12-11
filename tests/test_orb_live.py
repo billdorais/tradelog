@@ -143,6 +143,30 @@ def test_breakout_sends_one_bracket_with_the_backtest_levels(env):
     assert _row("GOOG") is None                                     # no breakout yet: still waiting
 
 
+@pytest.mark.parametrize("fn,label", [("_profit_lock_halted_for", "profit lock"),
+                                       ("_manual_halted_for", "manual halt")])
+def test_a_halted_orb_paper_takes_no_new_entry(env, monkeypatch, fn, label):
+    """ORB Paper sits under the Signal Router's profit lock and Manual Halt: once either
+    halts account 8 for the day, the engine sends nothing and logs why."""
+    monkeypatch.setattr(a, fn, lambda tag: tag == "alpaca8")
+    L.scan(_at(9, 45, 5), _cfg(risk=250, cap=25000))
+    assert env.broker._trading.submitted == []
+    r = _row("QQQ")
+    assert r["status"] == "blocked" and r["note"] == f"ORB Paper is halted for the day ({label})"
+
+
+def test_another_accounts_halt_does_not_stop_orb_paper(env, monkeypatch):
+    for fn in ("_profit_lock_halted_for", "_daily_loss_halted_for", "_manual_halted_for"):
+        monkeypatch.setattr(a, fn, lambda tag: tag == "alpaca6")
+    L.scan(_at(9, 45, 5), _cfg(risk=250, cap=25000))
+    assert len(env.broker._trading.submitted) == 1 and _row("QQQ")["status"] == "entered"
+
+
+def test_orb_paper_is_listed_for_the_profit_lock_and_manual_halt():
+    tags = {m["tag"] for n, m in a.ACCOUNT_META.items() if m.get("profit_lock")}
+    assert "alpaca8" in tags
+
+
 def test_a_candle_is_not_used_before_it_closes(env):
     cfg = _cfg()
     L.scan(_at(9, 44, 30), cfg)       # the 09:44 bar is still forming: the 09:40 candle isn't closed
@@ -436,7 +460,8 @@ def test_target_leg_fill_is_scored_as_the_target(env):
 
 def test_account_8_is_self_managed_and_skipped_by_max_hold_recovery(monkeypatch, tmp_path):
     assert "alpaca8" in a._SELF_MANAGED_TAGS and a._TAB_KEY_BY_NUM["8"] == "orb"
-    assert a.ACCOUNT_META["8"]["profit_lock"] is False and a.ACCOUNT_META["8"]["daily_loss_guard"] is False
+    assert a.ACCOUNT_META["8"]["daily_loss_guard"] is False and "alpaca8" not in a._CURATED_TAGS
+    assert a.ACCOUNT_META["8"]["profit_lock"] is True                # the user's exception, 2026-12-03
 
     class Boom:
         def get_positions(self, raise_on_error=False):

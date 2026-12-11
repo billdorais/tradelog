@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crew Live Results — Kairos Automata</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    [hidden] { display: none !important; }
+    body { font-family: 'DM Sans', sans-serif; background: #0f1117; color: #e0e0e0; min-height: 100vh; padding: 0 0 60px; }
+    header { background: #13161f; border-bottom: 1px solid #1e2130; padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
+    header { padding-left: max(16px, calc((100% - 1240px) / 2 + 16px)); padding-right: max(16px, calc((100% - 1240px) / 2 + 16px)); }
+    header h1 { font-size: 1.1rem; font-weight: 600; }
+    .content { max-width: 1240px; margin: 0 auto; padding: 0 16px; }
+    .btn { background: transparent; border: 1px solid #2a2d3e; color: #ccc; border-radius: 6px; padding: 6px 12px; font-size: 0.8rem; font-family: inherit; cursor: pointer; }
+    .btn:hover { border-color: #4a5568; }
+    .btn.on { border-color: #E8A0BF; color: #E8A0BF; background: rgba(232,160,191,0.10); }
+    input.f { background: #1a1d2e; border: 1px solid #2a2d3e; color: #e0e0e0; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; font-family: inherit; }
+    .lbl { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.07em; color: #666; margin: 0 2px 0 8px; }
+    .panel { background: #13161f; border: 1px solid #1e2130; border-radius: 10px; padding: 14px 18px; margin-bottom: 18px; }
+    .panel.real { border-color: #6a3f52; }
+    .band-q { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em; color: #E8A0BF; margin-bottom: 2px; }
+    .band-sub { font-size: 0.72rem; color: #777; margin-bottom: 12px; line-height: 1.45; }
+    .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .tile { background: #171a24; border: 1px solid #232735; border-radius: 8px; padding: 10px 12px; }
+    .tile .k { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.06em; color: #666; display: flex; align-items: center; gap: 6px; }
+    .tile .v { font-size: 1.25rem; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
+    .tile .s { font-size: 0.66rem; color: #666; margin-top: 2px; }
+    .chartbox { position: relative; height: 280px; margin-bottom: 6px; }
+    .grid2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 18px; }
+    @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+    .tbl { overflow-x: auto; margin-top: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.74rem; }
+    th { text-align: right; padding: 5px 8px; color: #666; font-weight: 500; font-size: 0.62rem; text-transform: uppercase; white-space: nowrap; }
+    th.l, td.l { text-align: left; }
+    td { text-align: right; padding: 5px 8px; border-top: 1px solid #1e2130; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    tr.tot td { border-top: 1px solid #2a2d3e; font-weight: 600; color: #cfd3e0; }
+    .pos { color: #7FE098; } .neg { color: #e08a8a; } .dim { color: #555; }
+    .sw { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 7px; }
+    .chip { font-size: 0.62rem; border-radius: 4px; padding: 1px 6px; border: 1px solid; }
+    .empty { color: #666; font-size: 0.85rem; padding: 20px 0; text-align: center; }
+    .warn { background: rgba(224,138,138,0.08); border: 1px solid #5a3535; color: #e08a8a; font-size: 0.76rem; border-radius: 8px; padding: 8px 12px; margin-bottom: 14px; }
+    .note { font-size: 0.7rem; color: #666; line-height: 1.5; }
+    h3 { font-size: 0.8rem; font-weight: 600; color: #cfd3e0; margin: 4px 0 8px; }
+    .status { font-size: 0.76rem; color: #9aa0b5; margin-left: 6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div style="display:flex;align-items:center;gap:10px">
+      <a href="/" style="display:inline-flex"><img src="/static/kariosLogo_128.png" alt="Home" style="height:36px;width:36px;image-rendering:pixelated;cursor:pointer"></a>
+      <h1>Kairos Automata — Crew Live Results</h1>
+    </div>
+    <div style="position:relative;display:inline-block">
+      <button onclick="toggleNavMenu()" style="background:transparent;border:1px solid #2a2d3e;color:#aaa;padding:5px 10px;border-radius:4px;cursor:pointer;font-size:1.1rem;line-height:1">&#9776;</button>
+      <div id="navMenu" style="display:none;position:absolute;top:calc(100% + 6px);right:0;background:#1a1d2e;border:1px solid #2a2d3e;border-radius:6px;min-width:190px;z-index:999;box-shadow:0 4px 16px rgba(0,0,0,0.4)">
+        <a href="/" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#127968; Dashboard</a>
+        <a href="/routing" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#128257; Signal Router</a>
+        <a href="/analysis" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#128300; Analysis</a>
+        <a href="/simulate" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#127916; Replay</a>
+        <a href="/orb" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#128230; ORB Backtest</a>
+        <a href="/crew-live" style="display:block;padding:10px 16px;color:#E8A0BF;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#128176; Crew Live Results</a>
+        <a href="/strategy-explorer" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#128202; Strategy Explorer</a>
+        <a href="/tickers" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#127991; Ticker Breakdown</a>
+        <a href="/farms" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#127793; Farm Leaders</a>
+        <a href="/recap" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#127916; Recap</a>
+        <a href="/crew" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#10022; Crew</a>
+        <a href="/diagnostics" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem;border-bottom:1px solid #2a2d3e">&#128736; Diagnostics</a>
+        <a href="/about" style="display:block;padding:10px 16px;color:#ccc;text-decoration:none;font-size:0.9rem">&#8505; About</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="content">
+    <div class="panel real">
+      <div class="band-q">Crew Live · account 6 · real money</div>
+      <div class="band-sub">Every closed Crew Live trade, the crew's Camarilla rules and the ORB engine side by side, then by
+        strategy and by ticker. Dollars are realized P&amp;L from Alpaca's fills (the dashboard's own pairing), before regulatory fees.</div>
+      <div class="row">
+        <span class="lbl" style="margin-left:0">Range</span>
+        <span id="presets" class="row">
+          <button class="btn" data-p="week">This week</button><button class="btn" data-p="lastweek">Last week</button>
+          <button class="btn" data-p="month">This month</button><button class="btn" data-p="lastmonth">Last month</button>
+          <button class="btn" data-p="all">All</button>
+        </span>
+        <span class="lbl">From</span><input class="f" type="date" id="from">
+        <span class="lbl" style="margin-left:2px">To</span><input class="f" type="date" id="to">
+        <span class="status" id="status"></span>
+      </div>
+    </div>
+    <div id="out"><div class="empty">Loading…</div></div>
+  </div>
+
+<script>
+  function toggleNavMenu() { const m = document.getElementById('navMenu'); m.style.display = m.style.display === 'none' ? 'block' : 'none'; }
+  document.addEventListener('click', e => { if (!e.target.closest('header')) document.getElementById('navMenu').style.display = 'none'; });
+
+  const $ = id => document.getElementById(id);
+  const _esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const _usd = v => v == null ? '—' : (v < 0 ? '−$' : '+$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const _usd0 = v => v == null ? '—' : (v < 0 ? '−$' : '+$') + Math.abs(Math.round(v)).toLocaleString('en-US');
+  const _cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
+  const _n = (v, d = 1) => v == null ? '—' : Number(v).toFixed(d);
+  // Family colours: ORB matches the ORB pages, Camarilla the crew's blue. Lines for the
+  // individual strategies and tickers take Okabe–Ito hues (colourblind-safe), assigned by
+  // name so a strategy keeps its colour between ranges.
+  const FAM = { ORB: '#F0A35E', Camarilla: '#56B4E9', Other: '#9aa0b5' };
+  const ALL = '#e8eaf0';
+  const PALETTE = ['#56B4E9', '#E69F00', '#CC79A7', '#F0E442', '#009E73', '#D55E00', '#8DA6FF'];
+  const MAX_LINES = PALETTE.length;
+  const S = { preset: 'all', charts: {}, color: { s: {}, t: {} }, seq: 0, t: null };
+
+  function colorFor(k) {                     // 's:<strategy>' or 't:<ticker>': one pool per chart
+    const [g, name] = [k.slice(0, 1), k.slice(2)], pool = S.color[g];
+    if (!(name in pool)) { const used = new Set(Object.values(pool)); pool[name] = PALETTE.find(c => !used.has(c)) || PALETTE[Object.keys(pool).length % PALETTE.length]; }
+    return pool[name];
+  }
+
+  const _et = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
+  const _ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  function range(p) {
+    const t = _et(), y = t.getFullYear(), m = t.getMonth(), mon = new Date(t); mon.setDate(t.getDate() - ((t.getDay() + 6) % 7));
+    if (p === 'week') return [_ymd(mon), _ymd(t)];
+    if (p === 'lastweek') { const a = new Date(mon); a.setDate(mon.getDate() - 7); const b = new Date(mon); b.setDate(mon.getDate() - 1); return [_ymd(a), _ymd(b)]; }
+    if (p === 'month') return [_ymd(new Date(y, m, 1)), _ymd(t)];
+    if (p === 'lastmonth') return [_ymd(new Date(y, m - 1, 1)), _ymd(new Date(y, m, 0))];
+    return ['', ''];
+  }
+  function setPreset(p) {
+    S.preset = p;
+    document.querySelectorAll('#presets .btn').forEach(b => { b.classList.toggle('on', b.dataset.p === p); b.setAttribute('aria-pressed', b.dataset.p === p); });
+    if (p !== 'custom') { const [a, b] = range(p); $('from').value = a; $('to').value = b; }
+    try { localStorage.setItem('crewLiveRange', JSON.stringify({ p, from: $('from').value, to: $('to').value })); } catch (e) {}
+  }
+
+  async function load() {
+    const seq = ++S.seq;
+    $('status').textContent = 'Loading…';
+    let r, d;
+    try { r = await fetch('/api/crew_live/results?' + new URLSearchParams({ from: $('from').value, to: $('to').value })); d = await r.json(); }
+    catch (e) { r = { ok: false }; d = { error: 'request failed' }; }
+    if (seq !== S.seq) return;
+    $('status').textContent = '';
+    if (!r.ok) { destroy(); $('out').innerHTML = `<div class="warn">${_esc(d.error || 'request failed')}</div>`; return; }
+    render(d);
+  }
+
+  function destroy() { for (const c of Object.values(S.charts)) c.destroy(); S.charts = {}; }
+
+  const tile = (k, v, cls, s = '', dot = '') => `<div class="tile"><div class="k">${dot ? `<span class="sw" style="background:${dot};margin:0"></span>` : ''}${k}</div><div class="v ${cls || ''}">${v}</div><div class="s">${s}</div></div>`;
+
+  function render(d) {
+    destroy();
+    const s = d.summary || {};
+    let h = '';
+    if (d.fills_unavailable) h += '<div class="warn">Alpaca fills could not be read, so these numbers may be incomplete.</div>';
+    if (!s.trades) { $('out').innerHTML = h + '<div class="panel"><div class="empty">No closed Crew Live trades in this range.</div></div>'; return; }
+    const fam = Object.fromEntries((d.families || []).map(f => [f.key, f]));
+    const famTile = k => { const f = fam[k]; return tile(k, f ? _usd(f.net) : '—', f ? _cls(f.net) : '', f ? `${f.trades} trades · ${_n(f.win_rate)}% winners · PF ${_n(f.profit_factor, 2)}` : 'no trades', FAM[k]); };
+    const span = d.dates.length ? `${d.dates[0]} → ${d.dates[d.dates.length - 1]}` : '';
+    h += `<div class="panel"><div class="band-q" style="color:#9aa0b5">${_esc(span)} · ${s.days} trading day${s.days === 1 ? '' : 's'}</div><div class="tiles">
+      ${tile('Net, real $', _usd(s.net), _cls(s.net), `${s.trades} trades · ${_n(s.win_rate)}% winners`)}
+      ${famTile('ORB')}${famTile('Camarilla')}
+      ${tile('Profit factor', _n(s.profit_factor, 2), '', `avg ${_usd(s.avg)} per trade`)}
+      ${tile('Max drawdown', _usd(-s.max_dd), s.max_dd > 0 ? 'neg' : '', 'peak to trough, trade by trade')}
+      ${tile('Green days', `${s.green_days} / ${s.days}`, '', 'of the days with a trade')}
+      ${tile('Best / worst trade', `${_usd0(s.best)} / ${_usd0(s.worst)}`)}
+    </div>
+    <div class="chartbox"><canvas id="cFam" role="img" aria-label="Running total of Crew Live P&L: all, ORB and Camarilla"></canvas></div>
+    <div class="note">Running total of real dollars on each trading day. <strong>All</strong> is ORB plus Camarilla. Click a legend name to hide its line.</div></div>`;
+
+    // By strategy
+    const strats = d.strategies || [], lineStrats = strats.slice().sort((a, b) => b.trades - a.trades).slice(0, MAX_LINES);
+    h += `<div class="panel"><div class="band-q" style="color:#9aa0b5">By strategy</div>
+      <div class="grid2"><div><h3>Net $ per strategy</h3><div class="chartbox" style="height:${Math.max(180, 26 * strats.length + 40)}px"><canvas id="cStratBar" role="img" aria-label="Net dollars per strategy"></canvas></div></div>
+      <div><h3>Running total${strats.length > MAX_LINES ? ` · the ${MAX_LINES} most traded` : ''}</h3><div class="chartbox"><canvas id="cStratLine" role="img" aria-label="Running total per strategy"></canvas></div></div></div>
+      <div class="tbl"><table><thead><tr><th class="l">Strategy</th><th class="l">Type</th><th>Trades</th><th>Win %</th><th>Net</th><th>Avg</th><th>PF</th>
+        <th>Best</th><th>Worst</th><th>Max DD</th><th>Long / short</th><th>Avg hold</th><th>Green days</th><th class="l">Last</th></tr></thead><tbody>
+      ${strats.map(r => `<tr><td class="l" title="${_esc(r.key)}"><span class="sw" style="background:${lineStrats.includes(r) ? colorFor('s:' + r.key) : 'transparent'}"></span>${_esc(r.name)}</td>
+        <td class="l"><span class="chip" style="color:${FAM[r.family]};border-color:${FAM[r.family]}55">${_esc(r.family)}</span></td>${cells(r)}<td class="l dim">${_esc(r.last)}</td></tr>`).join('')}
+      </tbody></table></div></div>`;
+
+    // By ticker
+    const tks = d.tickers || [], lineTks = tks.slice().sort((a, b) => b.trades - a.trades).slice(0, MAX_LINES);
+    const fams = [...new Set(tks.flatMap(t => Object.keys(t.by_family)))].sort();
+    h += `<div class="panel"><div class="band-q" style="color:#9aa0b5">By ticker</div>
+      <div class="grid2"><div><h3>Net $ per ticker, ORB vs Camarilla</h3><div class="chartbox" style="height:${Math.max(180, 26 * tks.length + 60)}px"><canvas id="cTkBar" role="img" aria-label="Net dollars per ticker split by ORB and Camarilla"></canvas></div></div>
+      <div><h3>Running total${tks.length > MAX_LINES ? ` · the ${MAX_LINES} most traded` : ''}</h3><div class="chartbox"><canvas id="cTkLine" role="img" aria-label="Running total per ticker"></canvas></div></div></div>
+      <div class="tbl"><table><thead><tr><th class="l">Ticker</th>${fams.map(f => `<th>${_esc(f)} $</th>`).join('')}<th>Trades</th><th>Win %</th><th>Net</th><th>Avg</th><th>PF</th>
+        <th>Best</th><th>Worst</th><th>Max DD</th><th>Long / short</th><th>Avg hold</th><th>Green days</th><th class="l">Last</th></tr></thead><tbody>
+      ${tks.map(r => `<tr><td class="l"><span class="sw" style="background:${lineTks.includes(r) ? colorFor('t:' + r.key) : 'transparent'}"></span>${_esc(r.key)}</td>
+        ${fams.map(f => r.by_family[f] == null ? '<td class="dim">—</td>' : `<td class="${_cls(r.by_family[f])}">${_usd(r.by_family[f])}</td>`).join('')}${cells(r)}<td class="l dim">${_esc(r.last)}</td></tr>`).join('')}
+      </tbody></table></div></div>`;
+
+    // Trade log
+    const et = iso => iso ? new Date(iso).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false }) : '—';
+    const hold = t => { if (!t.entry_time || !t.exit_time) return '—'; const m = (new Date(t.exit_time) - new Date(t.entry_time)) / 6e4; return m < 60 ? Math.round(m) + 'm' : (m / 60).toFixed(1) + 'h'; };
+    h += `<div class="panel"><div class="band-q" style="color:#9aa0b5">Trades · newest first</div><div class="tbl"><table><thead><tr><th class="l">Date</th><th class="l">Ticker</th><th class="l">Strategy</th>
+      <th class="l">Side</th><th>Shares</th><th>In (ET)</th><th>Entry</th><th>Out (ET)</th><th>Exit</th><th>Held</th><th class="l">Exit reason</th><th>P&amp;L</th></tr></thead><tbody>
+      ${d.trades.slice().reverse().map(t => `<tr><td class="l">${_esc(t.date)}</td><td class="l">${_esc(t.ticker)}</td>
+        <td class="l" title="${_esc(t.strategy)}"><span class="sw" style="background:${FAM[t.family]}"></span>${_esc(t.name)}</td><td class="l">${_esc(t.side)}</td>
+        <td>${t.qty ?? '—'}</td><td>${et(t.entry_time)}</td><td>${t.entry_price ?? '—'}</td><td>${et(t.exit_time)}</td><td>${t.exit_price ?? '—'}</td>
+        <td>${hold(t)}</td><td class="l dim">${_esc(t.exit_reason || '')}</td><td class="${_cls(t.pnl)}">${_usd(t.pnl)}</td></tr>`).join('')}
+      </tbody></table></div>${d.orphans ? `<div class="note" style="margin-top:6px">${d.orphans} fill${d.orphans === 1 ? '' : 's'} couldn't be paired into a round trip and ${d.orphans === 1 ? 'is' : 'are'} left out here (the dashboard's account total includes them).</div>` : ''}</div>`;
+
+    $('out').innerHTML = h;
+    draw(d, lineStrats, lineTks, fams);
+  }
+
+  function cells(r) {
+    return `<td>${r.trades}</td><td>${_n(r.win_rate)}</td><td class="${_cls(r.net)}">${_usd(r.net)}</td><td class="${_cls(r.avg)}">${_usd(r.avg)}</td>
+      <td>${_n(r.profit_factor, 2)}</td><td class="${_cls(r.best)}">${_usd0(r.best)}</td><td class="${_cls(r.worst)}">${_usd0(r.worst)}</td>
+      <td>${r.max_dd > 0 ? _usd0(-r.max_dd) : '$0'}</td><td>${r.longs} / ${r.shorts}</td><td>${r.avg_hold_min == null ? '—' : r.avg_hold_min < 60 ? Math.round(r.avg_hold_min) + 'm' : (r.avg_hold_min / 60).toFixed(1) + 'h'}</td>
+      <td>${r.green_days} / ${r.days}</td>`;
+  }
+
+  const crosshair = { id: 'crosshair', afterDatasetsDraw(c) {
+    const a = c.tooltip && c.tooltip.getActiveElements(); if (!a || !a.length) return;
+    const x = a[0].element.x, g = c.ctx; g.save(); g.strokeStyle = '#3a3f52'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, c.chartArea.top); g.lineTo(x, c.chartArea.bottom); g.stroke(); g.restore();
+  } };
+  const yMoney = { grid: { color: c => c.tick.value === 0 ? '#3a3f52' : '#1e2130' }, ticks: { color: '#666', font: { size: 10 }, callback: v => (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString() } };
+  const legend = { display: true, position: 'top', align: 'start', labels: { color: '#aaa', boxWidth: 14, boxHeight: 3, font: { size: 11 } } };
+
+  function lineChart(id, dates, sets) {
+    const few = dates.length <= 12;
+    return new Chart($(id), {
+      type: 'line', plugins: [crosshair],
+      data: { labels: ['Start', ...dates], datasets: sets.map(([label, data, color, w]) => ({
+        label, data: [0, ...data], borderColor: color, backgroundColor: color, borderWidth: w, tension: 0,
+        pointRadius: few ? 3 : 0, pointHoverRadius: 4, pointBorderWidth: 0 })) },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend, tooltip: { itemSort: (a, b) => b.raw - a.raw, callbacks: {
+          label: c => { const day = c.raw - (c.dataIndex ? c.dataset.data[c.dataIndex - 1] : 0);
+                        return ` ${c.dataset.label}: ${_usd(c.raw)}${Math.abs(day) > 1e-9 ? '  (day ' + _usd(day) + ')' : ''}`; } } } },
+        scales: { x: { grid: { display: false }, ticks: { color: '#666', font: { size: 10 }, maxTicksLimit: 10, maxRotation: 0 } }, y: yMoney } },
+    });
+  }
+
+  function barChart(id, labels, sets, stacked) {
+    return new Chart($(id), {
+      type: 'bar',
+      data: { labels, datasets: sets.map(([label, data, color]) => ({ label, data, backgroundColor: color, borderRadius: 4, borderSkipped: false, barThickness: 14 })) },
+      options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, animation: false,
+        plugins: { legend: { ...legend, display: sets.length > 1 }, tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${_usd(c.raw)}` } } },
+        scales: { x: { ...yMoney, stacked }, y: { stacked, grid: { display: false }, ticks: { color: '#aaa', font: { size: 11 } } } } },
+    });
+  }
+
+  function draw(d, lineStrats, lineTks, fams) {
+    const famSets = (d.families || []).map(f => [f.key, f.curve, FAM[f.key] || FAM.Other, 2]);
+    S.charts.fam = lineChart('cFam', d.dates, [['All', d.curve, ALL, 3], ...famSets]);
+    const strats = d.strategies || [];
+    S.charts.sb = barChart('cStratBar', strats.map(r => r.name), [['Net', strats.map(r => r.net), strats.map(r => FAM[r.family] || FAM.Other)]], false);
+    S.charts.sl = lineChart('cStratLine', d.dates, lineStrats.map(r => [r.name, r.curve, colorFor('s:' + r.key), 2]));
+    const tks = d.tickers || [];
+    S.charts.tb = barChart('cTkBar', tks.map(r => r.key), fams.map(f => [f, tks.map(r => r.by_family[f] ?? 0), FAM[f] || FAM.Other]), true);
+    S.charts.tl = lineChart('cTkLine', d.dates, lineTks.map(r => [r.key, r.curve, colorFor('t:' + r.key), 2]));
+  }
+
+  (function init() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem('crewLiveRange') || '{}') || {}; } catch (e) {}
+    if (saved.p === 'custom') { $('from').value = saved.from || ''; $('to').value = saved.to || ''; setPreset('custom'); }
+    else setPreset(saved.p || 'all');
+    $('presets').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; setPreset(b.dataset.p); load(); });
+    ['from', 'to'].forEach(id => $(id).addEventListener('change', () => { setPreset('custom'); clearTimeout(S.t); S.t = setTimeout(load, 200); }));
+    load();
+  })();
+</script>
+</body>
+</html>

@@ -258,14 +258,25 @@ def crew_live_tickers() -> dict:
     return out
 
 
+def _halt_reason(book) -> str:
+    """Why the book's account takes no new entries today ('' if it can): the profit lock, the
+    daily loss guard or a manual halt on the Signal Router page — the halts that stop Kairos'
+    own entries on that account. Each guard only ever halts the accounts it covers."""
+    a, B = _app(), _book(book)
+    for fn, label in (("_profit_lock_halted_for", "profit lock"), ("_daily_loss_halted_for", "daily loss guard"),
+                      ("_manual_halted_for", "manual halt")):
+        if getattr(a, fn)(B["tag"]):
+            return f"{B['name']} is halted for the day ({label})"
+    return ""
+
+
 def _live_gate(rec, sym: str, plan: dict):
     """(why, qty, note) for a real-money entry on Crew Live. A non-empty `why` refuses it. The size
     shrinks to fit the live position limit (LIVE_MAX_POSITION_PCT of equity, and buying power)."""
     a, tag = _app(), BOOKS["6"]["tag"]
-    for fn, label in (("_profit_lock_halted_for", "profit lock"), ("_daily_loss_halted_for", "daily loss guard"),
-                      ("_manual_halted_for", "manual halt")):
-        if getattr(a, fn)(tag):
-            return f"Crew Live is halted for the day ({label})", 0, ""
+    halted = _halt_reason("6")
+    if halted:
+        return halted, 0, ""
     try:
         crew = crew_live_tickers()
     except Exception as e:
@@ -592,6 +603,11 @@ def enter(now: datetime, day: date, sym: str, sig: dict, p: dict, cfg: dict, bas
         upsert(d, sym, book=book, status="blocked", note=why or "ticker not in the config", **row)
         return
     note = ""
+    halted = _halt_reason(book)
+    if halted:
+        upsert(d, sym, book=book, status="blocked", note=halted, **row)
+        log.warning("ORB %s: %s entry blocked: %s", B["name"], sym, halted)
+        return
     if B["real_money"]:
         why, qty, note = _live_gate(rec, sym, plan)
         if why:
