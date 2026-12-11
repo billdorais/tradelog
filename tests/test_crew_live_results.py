@@ -80,3 +80,17 @@ def test_the_page_is_on_every_menu(path):
     a.app.config["TESTING"] = True
     html = a.app.test_client().get(path).get_data(as_text=True)
     assert 'href="/crew-live"' in html
+
+
+def test_lines_can_be_picked_out_by_hovering():
+    """Hovering a line, its legend entry or its table row brings it forward and fades the
+    rest (as on the Farm Leaders overlay), on the Crew Live and ORB pages alike."""
+    c = a.app.test_client()
+    for path, wired in (("/crew-live", ("LF.track(chart);", "LF.rows($('tStrat'), () => S.charts.sl);",
+                                        "LF.rows($('tTk'), () => S.charts.tl);", '<tr data-line="${_esc(r.name)}">')),
+                        ("/orb", ("LF.track(L6.chart);", "LF.track(PF.chart);", "LF.rows($('l6Perf'), () => L6.chart);",
+                                  "LF.rows($('pfOut'), () => PF.chart);", '<tr data-line="${_esc(p.tk)}">'))):
+        html = c.get(path).get_data(as_text=True)
+        assert "const LF = {" in html and "onHover: LF.onHover" in html and "...LF.options().legend" in html
+        for w in wired:
+            assert w in html, (path, w)

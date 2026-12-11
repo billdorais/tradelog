@@ -58,6 +58,7 @@
     .seg button { background: transparent; border: 0; border-right: 1px solid #2a2d3e; color: #999; padding: 6px 10px; font-family: inherit; font-size: 0.78rem; cursor: pointer; }
     .seg button:last-child { border-right: 0; }
     .seg button.on { background: #22263a; color: #e8eaf0; }
+    tr[data-line]:hover td { background: rgba(255,255,255,0.035); }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
     .chip { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: 1px solid #2a2d3e; color: #999; border-radius: 999px; padding: 5px 12px 5px 10px; font-family: inherit; font-size: 0.8rem; cursor: pointer; }
     .chip:hover { border-color: #4a5568; }
@@ -778,15 +779,15 @@
     <div class="chartbox" style="height:300px"><canvas id="l6Chart" role="img" aria-label="Cumulative ORB result by ticker, ${_esc(P.tab)}"></canvas></div>
     <div class="note" style="margin-bottom:12px">Running total of ${P.money} on each day the book traded, from Alpaca's fills
       (exit − fill × shares).${multi ? ' <strong>All</strong> adds the tickers up.' : ''} <span style="color:#FFD166">●</span> = a trade
-      reached its target (3R) that day. Click a legend name to hide its line.</div>`;
+      reached its target (3R) that day. Hover a line, its legend name or its table row to pick it out; click a legend name to hide it.</div>`;
     const cells = s => `<td>${s.trades}</td><td>${_n(100 * s.wins / s.trades, 1)}</td><td class="${_cls(s.avg_r)}">${s.avg_r != null ? _r(s.avg_r, 3) : '—'}</td>
       <td class="${_cls(s.total_r)}">${_r(s.total_r, 1)}</td><td class="${_cls(s.net)}">${_usd(s.net)}</td>
       <td>${_usd0(s.pos_med)} / ${_usd0(s.pos_max)}</td><td>${_usd(-s.max_dd)}</td><td>${s.green} / ${s.days}</td>`;
     const per = tks.map(tk => ({ tk, s: l6Stats(T.filter(r => r.ticker === tk)) })).sort((a, b) => b.s.net - a.s.net);
     h += `<div class="tbl" style="margin-bottom:14px"><table><thead><tr><th class="l">Ticker</th><th>Trades</th><th>Win %</th><th>Avg R</th><th>Total R</th>
       <th>Net $</th><th>Position typical / max</th><th>Max DD</th><th>Green days</th></tr></thead><tbody>
-      ${per.map(p => `<tr><td class="l"><span class="sw" style="background:${l6Color(p.tk)}"></span>${_esc(p.tk)}</td>${cells(p.s)}</tr>`).join('')}
-      ${multi ? `<tr class="tot"><td class="l"><span class="sw" style="background:${PF_ALL}"></span>All</td>${cells(S)}</tr>` : ''}
+      ${per.map(p => `<tr data-line="${_esc(p.tk)}"><td class="l"><span class="sw" style="background:${l6Color(p.tk)}"></span>${_esc(p.tk)}</td>${cells(p.s)}</tr>`).join('')}
+      ${multi ? `<tr class="tot" data-line="All"><td class="l"><span class="sw" style="background:${PF_ALL}"></span>All</td>${cells(S)}</tr>` : ''}
     </tbody></table></div>`;
     $('l6Perf').innerHTML = h;
 
@@ -802,9 +803,9 @@
     L6.chart = new Chart($('l6Chart'), {
       type: 'line', plugins: [pfCrosshair],
       data: { labels: ['Start', ...dates], datasets: ds },
-      options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false }, onHover: LF.onHover,
         plugins: {
-          legend: { display: true, position: 'top', align: 'start', labels: { color: '#aaa', boxWidth: 14, boxHeight: 3, font: { size: 11 } } },
+          legend: { display: true, position: 'top', align: 'start', labels: { color: '#aaa', boxWidth: 14, boxHeight: 3, font: { size: 11 } }, ...LF.options().legend },
           tooltip: { itemSort: (a, b) => b.raw - a.raw, callbacks: {
             title: i => i[0].label === 'Start' ? 'Start (before ' + dates[0] + ')' : i[0].label,
             label: c => { const day = c.raw - (c.dataIndex ? c.dataset.data[c.dataIndex - 1] : 0);
@@ -815,10 +816,12 @@
                   y: { grid: { color: c => c.tick.value === 0 ? '#3a3f52' : '#1e2130' },
                        ticks: { color: '#666', font: { size: 10 }, callback: v => (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString() } } } },
     });
+    LF.track(L6.chart);
   }
 
   function liveInit() {
     $('l6Perf').addEventListener('click', e => { const b = e.target.closest('#perfTabs button'); if (b) perfTab(b.dataset.b); });
+    LF.rows($('l6Perf'), () => L6.chart);
     LIVE_BOOKS.forEach(B => {
       if (!bq(B, 'Mode')) return;
       bq(B, 'Mode').addEventListener('click', e => {
@@ -964,7 +967,7 @@
     const unitNote = risk ? `dollars with every trade sized to risk $${risk.risk.toLocaleString('en-US')}${risk.cap ? ' (positions capped at ' + _usd0(risk.cap) + ')' : ''}, so every ticker counts about the same`
       : usd ? 'dollars at each run’s share size (a $900 stock outweighs a $40 one)' : 'R: each trade’s result ÷ its own risk, so every ticker counts the same';
     h += `<div class="chartbox" style="height:300px"><canvas id="pfChart" role="img" aria-label="Cumulative ORB result by ticker"></canvas></div>
-    <div class="note" style="margin-bottom:12px">Running total on each day a picked ticker traded, in ${unitNote}.${multi ? ' <strong>All selected</strong> adds them up.' : ''} <span style="color:#FFD166">●</span> = a trade reached its target (3R) that day. Click a legend name to hide its line.</div>`;
+    <div class="note" style="margin-bottom:12px">Running total on each day a picked ticker traded, in ${unitNote}.${multi ? ' <strong>All selected</strong> adds them up.' : ''} <span style="color:#FFD166">●</span> = a trade reached its target (3R) that day. Hover a line, its legend name or its table row to pick it out; click a legend name to hide it.</div>`;
     const rows = d.series.slice().sort((a, b) => (b.summary.total_r || 0) - (a.summary.total_r || 0));
     const cells = (s, days, green, sz) => { const net = sz ? sz.net : s.net_pnl;
       return `<td>${s.trades || 0}</td><td>${s.trades ? _n(s.win_rate, 1) : '—'}</td><td class="${_cls(s.expectancy_r)}">${s.trades ? _r(s.expectancy_r, 3) : '—'}</td>
@@ -973,15 +976,63 @@
       <td>${s.trades ? Number(s.max_dd_r).toFixed(1) + 'R' : '—'}</td><td>${days ? green + ' / ' + days : '—'}</td>`; };
     h += `<div class="tbl"><table><thead><tr><th class="l">Ticker</th><th>Trades</th><th>Win %</th><th>Avg R</th><th>Total R</th>
       <th>${risk ? 'Net $ at $' + risk.risk.toLocaleString('en-US') + ' risk' : 'Net $'}</th>${risk ? '<th>Position typical / max</th>' : ''}<th>Max DD</th><th>Green days</th><th class="l">Backtest</th></tr></thead><tbody>
-      ${rows.map(s => `<tr><td class="l"><span class="sw" style="background:${pfColor(pfKey(s))}"></span>${_esc(pfKey(s))}</td>${cells(s.summary, s.days, s.green_days, risk && s.sizing)}
+      ${rows.map(s => `<tr data-line="${_esc(pfKey(s))}"><td class="l"><span class="sw" style="background:${pfColor(pfKey(s))}"></span>${_esc(pfKey(s))}</td>${cells(s.summary, s.days, s.green_days, risk && s.sizing)}
         <td class="l"><a class="dim" style="color:#9ab;cursor:pointer" onclick="openRun('${_esc(s.run_id)}')">${_esc(s.trading_from)} → ${_esc(s.trading_to)}</a></td></tr>`).join('')}
-      ${multi ? `<tr class="tot"><td class="l"><span class="sw" style="background:${PF_ALL}"></span>All selected</td>${cells(cs, C.days, C.green_days, risk)}<td></td></tr>` : ''}
+      ${multi ? `<tr class="tot" data-line="All selected"><td class="l"><span class="sw" style="background:${PF_ALL}"></span>All selected</td>${cells(cs, C.days, C.green_days, risk)}<td></td></tr>` : ''}
     </tbody></table></div>`;
     $('pfOut').innerHTML = h;
     pfDraw();
   }
 
   function pfDestroy() { if (PF.chart) { PF.chart.destroy(); PF.chart = null; } }
+
+  // ── Line focus ────────────────────────────────────────────────────────────
+  // Hover a line — or its legend entry, or its row in the table below — to bring it
+  // forward and fade the rest, so one line can be read in a crowded chart (as on the
+  // Farm Leaders overlay). Wire a chart with LF.options() in its config and LF.track()
+  // after it is built; table rows carry data-line="<dataset label>".
+  const LF = {
+    FADE: 0.12,
+    _rgba(c, a) {
+      const m = /^#([0-9a-f]{6})$/i.exec(c || '');
+      if (!m) return c;
+      const n = parseInt(m[1], 16);
+      return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+    },
+    set(chart, idx) {
+      if (!chart || chart.$focus === idx) return;
+      chart.$focus = idx;
+      chart.data.datasets.forEach((ds, i) => {
+        if (!ds._base) ds._base = { color: ds.borderColor, width: ds.borderWidth, pbc: ds.pointBackgroundColor };
+        const on = idx == null || i === idx, a = on ? 1 : LF.FADE, B = ds._base;
+        ds.borderColor = on ? B.color : LF._rgba(B.color, a);
+        ds.pointBackgroundColor = Array.isArray(B.pbc) ? B.pbc.map(c => on ? c : LF._rgba(c, a)) : (on ? B.pbc : LF._rgba(B.pbc, a));
+        ds.borderWidth = idx != null && on ? B.width + 1.5 : B.width;
+        ds.order = idx != null && on ? 0 : 1;          // the focused line draws on top
+      });
+      chart.update('none');
+    },
+    label(chart, label) {
+      if (!chart) return;
+      const i = label == null ? -1 : chart.data.datasets.findIndex(d => d.label === label);
+      LF.set(chart, i >= 0 ? i : null);
+    },
+    onHover(e, els, chart) {
+      if (e.type === 'mouseout') return LF.set(chart, null);
+      const n = chart.getElementsAtEventForMode(e.native || e, 'nearest', { intersect: false }, false)[0];
+      LF.set(chart, n ? n.datasetIndex : null);
+    },
+    options() {
+      return { onHover: LF.onHover,
+               legend: { onHover: (e, item, lg) => LF.set(lg.chart, item.datasetIndex),
+                         onLeave: (e, item, lg) => LF.set(lg.chart, null) } };
+    },
+    track(chart) { if (chart) chart.canvas.addEventListener('mouseleave', () => LF.set(chart, null)); },
+    rows(container, getChart) {                     // table rows → their line
+      container.addEventListener('mouseover', e => { const tr = e.target.closest('tr[data-line]'); if (tr) LF.label(getChart(), tr.dataset.line); });
+      container.addEventListener('mouseleave', () => LF.set(getChart(), null));
+    },
+  };
 
   const pfCrosshair = { id: 'pfCrosshair', afterDatasetsDraw(c) {
     const a = c.tooltip && c.tooltip.getActiveElements();
@@ -1006,9 +1057,9 @@
     PF.chart = new Chart($('pfChart'), {
       type: 'line', plugins: [pfCrosshair],
       data: { labels: ['Start', ...d.dates], datasets: ds },
-      options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false }, onHover: LF.onHover,
         plugins: {
-          legend: { display: true, position: 'top', align: 'start', labels: { color: '#aaa', boxWidth: 14, boxHeight: 3, font: { size: 11 } } },
+          legend: { display: true, position: 'top', align: 'start', labels: { color: '#aaa', boxWidth: 14, boxHeight: 3, font: { size: 11 } }, ...LF.options().legend },
           tooltip: { itemSort: (a, b) => b.raw - a.raw, callbacks: {
             title: i => i[0].label === 'Start' ? 'Start (' + d.from + ')' : i[0].label,
             label: c => { const day = c.raw - (c.dataIndex ? c.dataset.data[c.dataIndex - 1] : 0);
@@ -1019,6 +1070,7 @@
                   y: { grid: { color: c => c.tick.value === 0 ? '#3a3f52' : '#1e2130' },
                        ticks: { color: '#666', font: { size: 10 }, callback: v => usd ? (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString() : v + 'R' } } } },
     });
+    LF.track(PF.chart);
   }
 
   async function pfOptions() {
@@ -1045,6 +1097,7 @@
     PF.sel.forEach(pfColor);
     pfSetPreset(saved.preset || 'lastmonth', saved);
     pfChips(); pfLoad();
+    LF.rows($('pfOut'), () => PF.chart);
 
     $('pfPresets').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; pfSetPreset(b.dataset.p); pfLoadSoon(); });
     ['pfFrom', 'pfTo'].forEach(id => $(id).addEventListener('change', () => { pfSetPreset('custom'); pfLoadSoon(); }));

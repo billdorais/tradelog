@@ -38,6 +38,7 @@
     th.l, td.l { text-align: left; }
     td { text-align: right; padding: 5px 8px; border-top: 1px solid #1e2130; font-variant-numeric: tabular-nums; white-space: nowrap; }
     tr.tot td { border-top: 1px solid #2a2d3e; font-weight: 600; color: #cfd3e0; }
+    tr[data-line]:hover td { background: rgba(255,255,255,0.035); }
     .pos { color: #7FE098; } .neg { color: #e08a8a; } .dim { color: #555; }
     .sw { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 7px; }
     .chip { font-size: 0.62rem; border-radius: 4px; padding: 1px 6px; border: 1px solid; }
@@ -170,16 +171,16 @@
       ${tile('Best / worst trade', `${_usd0(s.best)} / ${_usd0(s.worst)}`)}
     </div>
     <div class="chartbox"><canvas id="cFam" role="img" aria-label="Running total of Crew Live P&L: all, ORB and Camarilla"></canvas></div>
-    <div class="note">Running total of real dollars on each trading day. <strong>All</strong> is ORB plus Camarilla. Click a legend name to hide its line.</div></div>`;
+    <div class="note">Running total of real dollars on each trading day. <strong>All</strong> is ORB plus Camarilla. Hover a line or its legend name to pick it out (the strategy and ticker charts also answer to their table rows); click a legend name to hide it.</div></div>`;
 
     // By strategy
     const strats = d.strategies || [], lineStrats = strats.slice().sort((a, b) => b.trades - a.trades).slice(0, MAX_LINES);
     h += `<div class="panel"><div class="band-q" style="color:#9aa0b5">By strategy</div>
       <div class="grid2"><div><h3>Net $ per strategy</h3><div class="chartbox" style="height:${Math.max(180, 26 * strats.length + 40)}px"><canvas id="cStratBar" role="img" aria-label="Net dollars per strategy"></canvas></div></div>
       <div><h3>Running total${strats.length > MAX_LINES ? ` · the ${MAX_LINES} most traded` : ''}</h3><div class="chartbox"><canvas id="cStratLine" role="img" aria-label="Running total per strategy"></canvas></div></div></div>
-      <div class="tbl"><table><thead><tr><th class="l">Strategy</th><th class="l">Type</th><th>Trades</th><th>Win %</th><th>Net</th><th>Avg</th><th>PF</th>
+      <div class="tbl" id="tStrat"><table><thead><tr><th class="l">Strategy</th><th class="l">Type</th><th>Trades</th><th>Win %</th><th>Net</th><th>Avg</th><th>PF</th>
         <th>Best</th><th>Worst</th><th>Max DD</th><th>Long / short</th><th>Avg hold</th><th>Green days</th><th class="l">Last</th></tr></thead><tbody>
-      ${strats.map(r => `<tr><td class="l" title="${_esc(r.key)}"><span class="sw" style="background:${lineStrats.includes(r) ? colorFor('s:' + r.key) : 'transparent'}"></span>${_esc(r.name)}</td>
+      ${strats.map(r => `<tr data-line="${_esc(r.name)}"><td class="l" title="${_esc(r.key)}"><span class="sw" style="background:${lineStrats.includes(r) ? colorFor('s:' + r.key) : 'transparent'}"></span>${_esc(r.name)}</td>
         <td class="l"><span class="chip" style="color:${FAM[r.family]};border-color:${FAM[r.family]}55">${_esc(r.family)}</span></td>${cells(r)}<td class="l dim">${_esc(r.last)}</td></tr>`).join('')}
       </tbody></table></div></div>`;
 
@@ -189,9 +190,9 @@
     h += `<div class="panel"><div class="band-q" style="color:#9aa0b5">By ticker</div>
       <div class="grid2"><div><h3>Net $ per ticker, ORB vs Camarilla</h3><div class="chartbox" style="height:${Math.max(180, 26 * tks.length + 60)}px"><canvas id="cTkBar" role="img" aria-label="Net dollars per ticker split by ORB and Camarilla"></canvas></div></div>
       <div><h3>Running total${tks.length > MAX_LINES ? ` · the ${MAX_LINES} most traded` : ''}</h3><div class="chartbox"><canvas id="cTkLine" role="img" aria-label="Running total per ticker"></canvas></div></div></div>
-      <div class="tbl"><table><thead><tr><th class="l">Ticker</th>${fams.map(f => `<th>${_esc(f)} $</th>`).join('')}<th>Trades</th><th>Win %</th><th>Net</th><th>Avg</th><th>PF</th>
+      <div class="tbl" id="tTk"><table><thead><tr><th class="l">Ticker</th>${fams.map(f => `<th>${_esc(f)} $</th>`).join('')}<th>Trades</th><th>Win %</th><th>Net</th><th>Avg</th><th>PF</th>
         <th>Best</th><th>Worst</th><th>Max DD</th><th>Long / short</th><th>Avg hold</th><th>Green days</th><th class="l">Last</th></tr></thead><tbody>
-      ${tks.map(r => `<tr><td class="l"><span class="sw" style="background:${lineTks.includes(r) ? colorFor('t:' + r.key) : 'transparent'}"></span>${_esc(r.key)}</td>
+      ${tks.map(r => `<tr data-line="${_esc(r.key)}"><td class="l"><span class="sw" style="background:${lineTks.includes(r) ? colorFor('t:' + r.key) : 'transparent'}"></span>${_esc(r.key)}</td>
         ${fams.map(f => r.by_family[f] == null ? '<td class="dim">—</td>' : `<td class="${_cls(r.by_family[f])}">${_usd(r.by_family[f])}</td>`).join('')}${cells(r)}<td class="l dim">${_esc(r.last)}</td></tr>`).join('')}
       </tbody></table></div></div>`;
 
@@ -208,6 +209,8 @@
 
     $('out').innerHTML = h;
     draw(d, lineStrats, lineTks, fams);
+    LF.rows($('tStrat'), () => S.charts.sl);
+    LF.rows($('tTk'), () => S.charts.tl);
   }
 
   function cells(r) {
@@ -216,6 +219,54 @@
       <td>${r.max_dd > 0 ? _usd0(-r.max_dd) : '$0'}</td><td>${r.longs} / ${r.shorts}</td><td>${r.avg_hold_min == null ? '—' : r.avg_hold_min < 60 ? Math.round(r.avg_hold_min) + 'm' : (r.avg_hold_min / 60).toFixed(1) + 'h'}</td>
       <td>${r.green_days} / ${r.days}</td>`;
   }
+
+  // ── Line focus ────────────────────────────────────────────────────────────
+  // Hover a line — or its legend entry, or its row in the table below — to bring it
+  // forward and fade the rest, so one line can be read in a crowded chart (as on the
+  // Farm Leaders overlay). Wire a chart with LF.options() in its config and LF.track()
+  // after it is built; table rows carry data-line="<dataset label>".
+  const LF = {
+    FADE: 0.12,
+    _rgba(c, a) {
+      const m = /^#([0-9a-f]{6})$/i.exec(c || '');
+      if (!m) return c;
+      const n = parseInt(m[1], 16);
+      return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+    },
+    set(chart, idx) {
+      if (!chart || chart.$focus === idx) return;
+      chart.$focus = idx;
+      chart.data.datasets.forEach((ds, i) => {
+        if (!ds._base) ds._base = { color: ds.borderColor, width: ds.borderWidth, pbc: ds.pointBackgroundColor };
+        const on = idx == null || i === idx, a = on ? 1 : LF.FADE, B = ds._base;
+        ds.borderColor = on ? B.color : LF._rgba(B.color, a);
+        ds.pointBackgroundColor = Array.isArray(B.pbc) ? B.pbc.map(c => on ? c : LF._rgba(c, a)) : (on ? B.pbc : LF._rgba(B.pbc, a));
+        ds.borderWidth = idx != null && on ? B.width + 1.5 : B.width;
+        ds.order = idx != null && on ? 0 : 1;          // the focused line draws on top
+      });
+      chart.update('none');
+    },
+    label(chart, label) {
+      if (!chart) return;
+      const i = label == null ? -1 : chart.data.datasets.findIndex(d => d.label === label);
+      LF.set(chart, i >= 0 ? i : null);
+    },
+    onHover(e, els, chart) {
+      if (e.type === 'mouseout') return LF.set(chart, null);
+      const n = chart.getElementsAtEventForMode(e.native || e, 'nearest', { intersect: false }, false)[0];
+      LF.set(chart, n ? n.datasetIndex : null);
+    },
+    options() {
+      return { onHover: LF.onHover,
+               legend: { onHover: (e, item, lg) => LF.set(lg.chart, item.datasetIndex),
+                         onLeave: (e, item, lg) => LF.set(lg.chart, null) } };
+    },
+    track(chart) { if (chart) chart.canvas.addEventListener('mouseleave', () => LF.set(chart, null)); },
+    rows(container, getChart) {                     // table rows → their line
+      container.addEventListener('mouseover', e => { const tr = e.target.closest('tr[data-line]'); if (tr) LF.label(getChart(), tr.dataset.line); });
+      container.addEventListener('mouseleave', () => LF.set(getChart(), null));
+    },
+  };
 
   const crosshair = { id: 'crosshair', afterDatasetsDraw(c) {
     const a = c.tooltip && c.tooltip.getActiveElements(); if (!a || !a.length) return;
@@ -226,17 +277,19 @@
 
   function lineChart(id, dates, sets) {
     const few = dates.length <= 12;
-    return new Chart($(id), {
+    const chart = new Chart($(id), {
       type: 'line', plugins: [crosshair],
       data: { labels: ['Start', ...dates], datasets: sets.map(([label, data, color, w]) => ({
         label, data: [0, ...data], borderColor: color, backgroundColor: color, borderWidth: w, tension: 0,
         pointRadius: few ? 3 : 0, pointHoverRadius: 4, pointBorderWidth: 0 })) },
-      options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
-        plugins: { legend, tooltip: { itemSort: (a, b) => b.raw - a.raw, callbacks: {
+      options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false }, onHover: LF.onHover,
+        plugins: { legend: { ...legend, ...LF.options().legend }, tooltip: { itemSort: (a, b) => b.raw - a.raw, callbacks: {
           label: c => { const day = c.raw - (c.dataIndex ? c.dataset.data[c.dataIndex - 1] : 0);
                         return ` ${c.dataset.label}: ${_usd(c.raw)}${Math.abs(day) > 1e-9 ? '  (day ' + _usd(day) + ')' : ''}`; } } } },
         scales: { x: { grid: { display: false }, ticks: { color: '#666', font: { size: 10 }, maxTicksLimit: 10, maxRotation: 0 } }, y: yMoney } },
     });
+    LF.track(chart);
+    return chart;
   }
 
   function barChart(id, labels, sets, stacked) {
