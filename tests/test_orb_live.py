@@ -302,8 +302,9 @@ def test_the_real_money_panel_charts_its_own_trades():
     html = a.app.test_client().get("/orb").get_data(as_text=True)
     i = html.index('id="l6Panel"')
     assert html.index('id="l6Perf"', i) < html.index('id="l6Out"', i)
-    assert "if (d.real_money) l6Perf(d);" in html
-    assert "if (sig === L6.sig) return;" in html
+    assert "if (PERF_BOOKS[d.book]) perfFeed(d);" in html          # both books feed the chart
+    assert "'6': { tab: 'Crew Live · real money'" in html and "'8': { tab: 'ORB Paper'" in html
+    assert "if (sig === L6.sig) return;" in html and "JSON.stringify([d.book," in html   # a tab switch redraws
     assert "r.qty * Math.abs(r.fill_price - r.stop)" in html     # $ actually risked, from the fill
 
 

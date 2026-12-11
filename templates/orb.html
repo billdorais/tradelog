@@ -687,14 +687,37 @@
     B.cfg = d.config; B.acct = d.account;
     if (first) liveFill(B, d.config);
     liveModeButtons(B); liveRender(B, d);
-    if (d.real_money) l6Perf(d);
+    if (PERF_BOOKS[d.book]) perfFeed(d);
   }
 
-  // ── Crew Live: what the real-money trades have made ──────────────────────
-  // The compare chart's look, from the live book's own fills: real shares, real dollars.
-  // Lives in its own container and redraws only when a trade changes, so the 30 s
-  // status refresh neither flickers it nor brings back a line hidden from the legend.
-  const L6 = { sig: null, chart: null, color: {} };
+  // ── Results: what each ORB book's trades have made ───────────────────────
+  // The compare chart's look, from a book's own fills: real shares, real (or paper)
+  // dollars. A tab picks the book: Crew Live (real money) or ORB Paper. Both books'
+  // status refreshes feed it; it redraws only when the shown book's trades change, so
+  // the 30 s refresh neither flickers it nor brings back a line hidden from the legend.
+  const PERF_BOOKS = {
+    '6': { tab: 'Crew Live · real money', head: 'Real-money results', tile: 'Crew Live ORB, real $', money: 'real dollars' },
+    '8': { tab: 'ORB Paper', head: 'Paper results · ORB Paper (account 8)', tile: 'ORB Paper, paper $', money: 'paper dollars' },
+  };
+  const L6 = { sig: null, chart: null, color: {}, book: '6', data: {} };
+  try { if (localStorage.getItem('orbPerfBook') === '8') L6.book = '8'; } catch (e) {}
+
+  function perfFeed(d) {
+    L6.data[d.book] = d;
+    if (d.book === L6.book) l6Perf(d);
+    else if (!L6.data[L6.book] && !$('l6Perf').innerHTML) $('l6Perf').innerHTML = perfTabs() + '<div class="empty" style="padding:8px 0">Loading…</div>';
+  }
+
+  function perfTab(book) {
+    if (!PERF_BOOKS[book] || book === L6.book) return;
+    L6.book = book; L6.sig = null;
+    try { localStorage.setItem('orbPerfBook', book); } catch (e) {}
+    if (L6.data[book]) l6Perf(L6.data[book]);
+    else { if (L6.chart) { L6.chart.destroy(); L6.chart = null; } $('l6Perf').innerHTML = perfTabs() + '<div class="empty" style="padding:8px 0">Loading…</div>'; }
+  }
+
+  const perfTabs = () => `<div class="seg" id="perfTabs" role="tablist" style="margin:6px 0 4px">${Object.entries(PERF_BOOKS).map(([b, P]) =>
+    `<button data-b="${b}" role="tab" class="${b === L6.book ? 'on' : ''}" aria-selected="${b === L6.book}">${P.tab}</button>`).join('')}</div>`;
   const _r2 = v => Math.round(v * 100) / 100;
   const _median = a => { const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   function l6Color(tk) {
@@ -721,11 +744,12 @@
     for (const r of [...(d.trades || []), ...(d.today || [])])
       if (r.status === 'exited' && r.live_pnl != null && r.qty && r.fill_price != null && r.stop != null) byKey.set(r.day + '|' + r.ticker, r);
     const T = [...byKey.values()].sort((a, b) => (a.day + (a.fill_time || '')).localeCompare(b.day + (b.fill_time || '')));
-    const sig = JSON.stringify(T.map(r => [r.day, r.ticker, r.live_pnl, r.exit_reason]));
+    const P = PERF_BOOKS[d.book] || PERF_BOOKS['6'];
+    const sig = JSON.stringify([d.book, T.map(r => [r.day, r.ticker, r.live_pnl, r.exit_reason])]);
     if (sig === L6.sig) return;
     L6.sig = sig;
     if (L6.chart) { L6.chart.destroy(); L6.chart = null; }
-    if (!T.length) { $('l6Perf').innerHTML = '<div class="empty" style="padding:8px 0">No finished real-money trades yet.</div>'; return; }
+    if (!T.length) { $('l6Perf').innerHTML = perfTabs() + `<div class="empty" style="padding:8px 0">No finished ${d.book === '8' ? 'ORB Paper' : 'real-money'} trades yet.</div>`; return; }
 
     const tks = [...new Set(T.map(r => r.ticker))].sort(), dates = [...new Set(T.map(r => r.day))].sort();
     tks.forEach(l6Color);
@@ -742,8 +766,8 @@
       all.cum.push(_r2(runAll)); all.hits.push(rs.filter(r => r.exit_reason === 'target').length);
     }
     const S = l6Stats(T), multi = tks.length > 1;
-    let h = `<h3 style="margin-top:6px">Real-money results · ${_esc(dates[0])} → ${_esc(dates[dates.length - 1])}</h3><div class="tiles">
-      ${tile('Crew Live ORB, real $', _usd(S.net), _cls(S.net), `${_r(S.total_r, 1)} over ${S.trades} trades, before regulatory fees`)}
+    let h = perfTabs() + `<h3 style="margin-top:6px">${P.head} · ${_esc(dates[0])} → ${_esc(dates[dates.length - 1])}</h3><div class="tiles">
+      ${tile(P.tile, _usd(S.net), _cls(S.net), `${_r(S.total_r, 1)} over ${S.trades} trades${d.book === '6' ? ', before regulatory fees' : ''}`)}
       ${tile('Trades taken', S.trades, '', _n(100 * S.wins / S.trades, 1) + '% winners')}
       ${tile('Avg $ risked', _usd0(S.avg_risk), '', `shares × (fill − stop); set to ${_dol(d.config.risk)}`)}
       ${tile('Position size', _usd0(S.pos_med), '', `typical; largest ${_usd0(S.pos_max)}`)}
@@ -751,8 +775,8 @@
       ${tile('Max drawdown', _usd(-S.max_dd), S.max_dd > 0 ? 'neg' : '', 'peak to trough, trade by trade')}
       ${tile('Green days', `${S.green} / ${S.days}`, '', 'of the days with a trade')}
     </div>
-    <div class="chartbox" style="height:300px"><canvas id="l6Chart" role="img" aria-label="Cumulative real-money ORB result by ticker"></canvas></div>
-    <div class="note" style="margin-bottom:12px">Running total of real dollars on each day the live book traded, from Alpaca's fills
+    <div class="chartbox" style="height:300px"><canvas id="l6Chart" role="img" aria-label="Cumulative ORB result by ticker, ${_esc(P.tab)}"></canvas></div>
+    <div class="note" style="margin-bottom:12px">Running total of ${P.money} on each day the book traded, from Alpaca's fills
       (exit − fill × shares).${multi ? ' <strong>All</strong> adds the tickers up.' : ''} <span style="color:#FFD166">●</span> = a trade
       reached its target (3R) that day. Click a legend name to hide its line.</div>`;
     const cells = s => `<td>${s.trades}</td><td>${_n(100 * s.wins / s.trades, 1)}</td><td class="${_cls(s.avg_r)}">${s.avg_r != null ? _r(s.avg_r, 3) : '—'}</td>
@@ -794,6 +818,7 @@
   }
 
   function liveInit() {
+    $('l6Perf').addEventListener('click', e => { const b = e.target.closest('#perfTabs button'); if (b) perfTab(b.dataset.b); });
     LIVE_BOOKS.forEach(B => {
       if (!bq(B, 'Mode')) return;
       bq(B, 'Mode').addEventListener('click', e => {
