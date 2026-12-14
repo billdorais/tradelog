@@ -142,10 +142,11 @@
     .stat-card .label { font-size: 0.72rem; color: #666; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em; }
     /* Today's P&L cards double as account pickers: a click switches the stats and chart. */
     .glance-card { cursor: pointer; position: relative; }
-    /* Halt hand: red = max daily loss hit, green = profit lock tripped. */
+    /* Halt hand: red = max daily loss hit, green = profit lock tripped, yellow = lock armed. */
     .glance-halt { position: absolute; top: 12px; right: 14px; width: 15px; height: 15px; display: none; }
     .glance-halt.loss { display: block; color: #ef5350; }
     .glance-halt.lock { display: block; color: #7FE098; }
+    .glance-halt.armed { display: block; color: #F2D45C; }   /* profit lock armed, not tripped */
     .glance-card:hover { border-color: #3a3f52; }
     .glance-card:focus-visible { outline: 2px solid #4a5568; outline-offset: 2px; }
     .glance-card.on { border-color: var(--acct); box-shadow: inset 0 0 0 1px var(--acct); }
@@ -4872,16 +4873,19 @@
     function updateGlanceHalts(data) {
       const dl = new Set((data.daily_loss_accounts  || []).filter(a => a.halted).map(a => a.tag));
       const pl = new Set((data.profit_lock_accounts || []).filter(a => a.halted).map(a => a.tag));
+      const armed = Object.fromEntries((data.profit_lock_accounts || []).filter(a => a.armed && !a.halted)
+                                         .map(a => [a.tag, a.floor]));
       document.querySelectorAll('.glance-card[data-tag]').forEach(card => {
         const hand = card.querySelector('.glance-halt');
         if (!hand) return;
         const tag = card.dataset.tag;
-        const kind = dl.has(tag) ? 'loss' : (pl.has(tag) ? 'lock' : '');
-        hand.classList.toggle('loss', kind === 'loss');
-        hand.classList.toggle('lock', kind === 'lock');
+        // Red (loss halt) beats green (lock tripped) beats yellow (lock armed, still trading).
+        const kind = dl.has(tag) ? 'loss' : pl.has(tag) ? 'lock' : (tag in armed) ? 'armed' : '';
+        for (const k of ['loss', 'lock', 'armed']) hand.classList.toggle(k, kind === k);
         const t = hand.querySelector('title');
         if (t) t.textContent = kind === 'loss' ? 'Halted: max daily loss hit'
-                             : kind === 'lock' ? 'Halted: profit lock tripped' : '';
+                             : kind === 'lock' ? 'Halted: profit lock tripped'
+                             : kind === 'armed' ? 'Profit lock armed: floor $' + Number(armed[tag] || 0).toFixed(2) : '';
       });
     }
 

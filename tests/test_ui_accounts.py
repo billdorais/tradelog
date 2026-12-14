@@ -233,4 +233,5 @@ def test_each_glance_card_has_a_halt_hand_keyed_by_its_broker_tag(monkeypatch):
         assert re.search(rf'data-tag="{tag}"[^>]*>.*?id="glance{num}halt"', html, re.S), num
     assert "function updateGlanceHalts(data)" in html
     assert "updateGlanceHalts(data);" in html            # called on every risk poll
-    assert ".glance-halt.loss" in html and ".glance-halt.lock" in html
+    assert ".glance-halt.loss" in html and ".glance-halt.lock" in html and ".glance-halt.armed" in html
+    assert "a.armed && !a.halted" in html                 # yellow only while the lock is armed, not tripped
