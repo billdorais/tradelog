@@ -895,6 +895,7 @@
       <div style="display:flex;gap:6px">
         <button id="pnlBucketDay"  onclick="setPnlBucket('day')"  class="eq-date-btn eq-date-btn-active" style="border:1px solid #2a2d3e;border-radius:6px;padding:4px 10px;font-size:0.75rem;cursor:pointer">Daily</button>
         <button id="pnlBucketWeek" onclick="setPnlBucket('week')" class="eq-date-btn" title="Sum each Monday–Friday week into one bar" style="border:1px solid #2a2d3e;border-radius:6px;padding:4px 10px;font-size:0.75rem;cursor:pointer">Weekly</button>
+        <button id="pnlBucketMonth" onclick="setPnlBucket('month')" class="eq-date-btn" title="Sum each calendar month into one bar" style="border:1px solid #2a2d3e;border-radius:6px;padding:4px 10px;font-size:0.75rem;cursor:pointer">Monthly</button>
       </div>
     </div>
     <div style="display:flex;gap:32px;flex-wrap:wrap">
@@ -2856,18 +2857,20 @@
     // Daily ↔ Weekly bars. The last inputs are kept so flipping the toggle redraws
     // from the same data instead of waiting on the next fetch.
     let _pnlBucket = 'day';
-    try { if (localStorage.getItem('pnl_bucket') === 'week') _pnlBucket = 'week'; } catch (_) {}
+    try { const _b = localStorage.getItem('pnl_bucket'); if (_b === 'week' || _b === 'month') _pnlBucket = _b; } catch (_) {}
     let _netDailyArgs = null;
 
     function _syncPnlBucketUi() {
+      const names = { day: ['Daily', 'Day'], week: ['Weekly', 'Week'], month: ['Monthly', 'Month'] }[_pnlBucket];
       document.getElementById('pnlBucketDay').classList.toggle('eq-date-btn-active', _pnlBucket === 'day');
       document.getElementById('pnlBucketWeek').classList.toggle('eq-date-btn-active', _pnlBucket === 'week');
-      document.getElementById('pnlBucketTitle').textContent = _pnlBucket === 'week' ? 'Weekly P&L' : 'Daily P&L';
-      document.getElementById('pnlBucketSub').textContent   = _pnlBucket === 'week' ? 'Realized P&L per Week' : 'Realized P&L per Day';
+      document.getElementById('pnlBucketMonth').classList.toggle('eq-date-btn-active', _pnlBucket === 'month');
+      document.getElementById('pnlBucketTitle').textContent = names[0] + ' P&L';
+      document.getElementById('pnlBucketSub').textContent   = 'Realized P&L per ' + names[1];
     }
 
     function setPnlBucket(mode) {
-      _pnlBucket = mode === 'week' ? 'week' : 'day';
+      _pnlBucket = (mode === 'week' || mode === 'month') ? mode : 'day';
       try { localStorage.setItem('pnl_bucket', _pnlBucket); } catch (_) {}
       _syncPnlBucketUi();
       if (_netDailyArgs) drawNetDailyChart(..._netDailyArgs);
@@ -2946,6 +2949,18 @@
         labels    = Object.keys(wkPnl).sort();
         netValues = labels.map(w => parseFloat(wkPnl[w].toFixed(2)));
         counts    = labels.map(w => wkCount[w]);
+      }
+      // Monthly: same fold, keyed by 'YYYY-MM' (labels read e.g. 2026-12).
+      if (_pnlBucket === 'month') {
+        const moPnl = {}, moCount = {};
+        labels.forEach((d, i) => {
+          const m = d.slice(0, 7);
+          moPnl[m]   = (moPnl[m] || 0) + netValues[i];
+          moCount[m] = (moCount[m] || 0) + counts[i];
+        });
+        labels    = Object.keys(moPnl).sort();
+        netValues = labels.map(m => parseFloat(moPnl[m].toFixed(2)));
+        counts    = labels.map(m => moCount[m]);
       }
       const isWeek = _pnlBucket === 'week';
 
