@@ -575,7 +575,7 @@ def _round_trips(a, only_acct, from_date, to_date):
     for acct in books:
         try:
             _b, _tag, label, fills_fn = a._alpaca_account_ctx(acct["num"])
-            fills = fills_fn()
+            fills, _complete = a._fills_since(acct["num"], from_date)
         except Exception:
             fills, label = None, acct.get("label")
         if not fills:

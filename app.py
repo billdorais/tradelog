@@ -1304,6 +1304,55 @@ def _fills_error(num):
     return c.get("error")
 
 
+# Fill history past FILLS_LOOKBACK_DAYS, for the read-only views that ask for a
+# longer range (Ticker Breakdown's 180d / All). Fetched on demand per account and
+# cached apart from the shared 90-day cache every monitor and page uses. Fills that
+# old never change, so the copy lives for hours; the newest 90 days always come from
+# the shared cache, so recent trades stay current.
+LONG_FILLS_TTL = 6 * 3600
+ALL_HISTORY_DAYS = 730
+_long_fills_cache = {}             # num → {"days", "ts", "data"}
+_long_fills_locks = _collections.defaultdict(threading.Lock)
+
+
+def _fills_since(num, from_date):
+    """(fills, complete) for account `num` reaching back to `from_date` ("YYYY-MM-DD";
+    "" = all history, capped at ALL_HISTORY_DAYS). Inside the normal 90-day window this
+    is just the shared cache. complete is False when the older history could not be
+    fetched and only the last 90 days came back."""
+    from brokers.alpaca_broker import FILLS_LOOKBACK_DAYS
+    num = str(num or "1")                         # same default as _alpaca_account_ctx
+    recent = _alpaca_account_ctx(num)[3]()
+    if from_date:
+        try:
+            start = datetime.strptime(from_date[:10], "%Y-%m-%d").date()
+        except ValueError:
+            return recent, True
+        need = (datetime.now(ZoneInfo("America/New_York")).date() - start).days + 2
+    else:
+        need = ALL_HISTORY_DAYS
+    if need < FILLS_LOOKBACK_DAYS:
+        return recent, True
+    need = min(need, ALL_HISTORY_DAYS)
+    rec = ACCOUNTS_BY_NUM.get(num)
+    broker = rec.get("broker") if rec else None
+    if broker is None:
+        return recent, True
+    try:
+        with _long_fills_locks[num]:
+            c = _long_fills_cache.get(num)
+            if not c or c["days"] < need or time.time() - c["ts"] > LONG_FILLS_TTL:
+                c = {"days": need, "ts": time.time(), "data": broker.get_fills(days=need, raise_on_error=True)}
+                _long_fills_cache[num] = c
+    except Exception as e:
+        log.warning("Long fill history for account %s unavailable: %s", num, e)
+        return recent, False
+    merged = {f.get("exec_id"): f for f in c["data"]}
+    for f in recent or []:
+        merged[f.get("exec_id")] = f              # newest copy of any order wins
+    return sorted(merged.values(), key=lambda f: f.get("time") or "", reverse=True), True
+
+
 def _get_cached_fills_n(num, raise_on_error=False, swr=False):
     """Return cached Alpaca fills for account `num`, fetching only when stale.
     Mutates the cache dict IN PLACE (never rebinds) so registry/alias refs stay
@@ -23294,7 +23343,7 @@ def api_strategy_sweep():
     if broker is None:
         return jsonify({"error": f"Alpaca {_acct_label} not configured"}), 400
 
-    fills         = _fills_fn()
+    fills, _complete = _fills_since(account, from_date)   # past 90 days too (Ticker Breakdown 180d / All)
     signal_lookup = _build_signal_lookup_for_alpaca()
     paired        = _pair_alpaca_fills_lifo(fills, from_date=from_date, to_date=to_date,
                                             signal_lookup=signal_lookup)
@@ -24943,13 +24992,27 @@ def api_ticker_breakdown():
     # {ticker: {strategy: {"pnl", "trades"}}} — so the picker can show each ticker's
     # best strategy, the one the page auto-selects and charts, not the ticker sum.
     strat_totals: dict = {}
+    # Past the 90-day fill cache (180d / All) each book's older history is a slow
+    # first fetch, so fetch the books side by side rather than one after another.
+    from concurrent.futures import ThreadPoolExecutor
+    def _fetch(acct):
+        try:
+            return _fills_since(acct["num"], from_date)
+        except Exception:
+            return None, True
+    with ThreadPoolExecutor(max_workers=max(1, min(8, len(books)))) as _pool:
+        _got = dict(zip([a["num"] for a in books], _pool.map(_fetch, books)))
+    history_limited = []
     for acct in books:
         num = acct["num"]
+        label = acct.get("label", num)
         try:
-            _b, _tag, label, fills_fn = _alpaca_account_ctx(num)
-            fills = fills_fn()
+            label = _alpaca_account_ctx(num)[2]
         except Exception:
-            fills, label = None, acct.get("label", num)
+            pass
+        fills, complete = _got.get(num) or (None, True)
+        if not complete:
+            history_limited.append(label)
         # An empty list from a FAILED fetch is not an empty book. Saying so beats
         # rendering a confident zero for a ticker that may have traded all day.
         if not fills:
@@ -24989,6 +25052,9 @@ def api_ticker_breakdown():
     return jsonify({
         "ticker": ticker, "from_date": from_date, "to_date": to_date,
         "account": only_acct or None, "strategy": only_strat or None,
+        # Books whose fills older than 90 days could not be fetched: their part of a
+        # 180d / All view is the last 90 days only.
+        "history_limited": history_limited,
         # Picker feed: alphabetized for backward compat, plus per-ticker totals so
         # the frontend can offer a "sort by profit" toggle without a second fetch.
         "tickers": sorted(ticker_totals),

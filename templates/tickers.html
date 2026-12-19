@@ -106,6 +106,8 @@
       <button class="btn on" data-days="30" onclick="setDays(30)">30d</button>
       <button class="btn" data-days="60" onclick="setDays(60)">60d</button>
       <button class="btn" data-days="90" onclick="setDays(90)">90d</button>
+      <button class="btn" data-days="180" onclick="setDays(180)" title="Past 90 days the older fills are a slower first load">180d</button>
+      <button class="btn" data-days="730" onclick="setDays(730)" title="Every trade on record (up to two years). The first load can take a while">All</button>
       <button class="btn" id="selAddBtn" onclick="addToSelect()" hidden style="margin-left:auto;border-color:#3a7a4e;color:#7FE098"
               title="Wire this strategy onto Kairos Select, entering the way this farm does">+ Add to Kairos Select</button>
       <span id="selAddNote" style="font-size:0.72rem;color:#9aa0b5" hidden></span>
@@ -246,6 +248,10 @@
   function _pad(n) { return String(n).padStart(2, '0'); }
   function _fmt(d) { return d.getFullYear() + '-' + _pad(d.getMonth()+1) + '-' + _pad(d.getDate()); }
 
+  // "All" is the longest history the server keeps a copy of (ALL_HISTORY_DAYS).
+  const ALL_DAYS = 730;
+  const _daysLabel = () => _days >= ALL_DAYS ? 'all history' : _days + ' days';
+
   function setDays(d) {
     _days = d;
     document.querySelectorAll('.btn[data-days]').forEach(b =>
@@ -300,6 +306,9 @@
     const sel  = document.getElementById('tickerSel');
     const keep = sel.value;
     const strat = document.getElementById('stratSel').value;
+    const wb = document.getElementById('warnBox');
+    if (_days > 90 && wb) wb.innerHTML = '<div class="panel" style="color:#9aa0b5;font-size:0.8rem">Loading fills older than 90 days — the first '
+      + (_days >= ALL_DAYS ? 'All' : _days + 'd') + ' load can take a minute; later ones are quick.</div>';
     try {
       const d = await fetch('/api/ticker/breakdown?' + _range()
                             + '&account=' + encodeURIComponent(_acct)).then(r => r.json());
@@ -498,7 +507,7 @@
     const book = (document.querySelector('.btn.acct.on') || {}).textContent || (_acct ? 'account ' + _acct : 'All books');
     const L = [];
     L.push(`Kairos "What made it work?" analysis`);
-    L.push(`Ticker: ${d.ticker} | Strategy: ${d.strategy || 'all strategies'} | Book: ${book.trim()} | Window: ${d.from_date || '?'} to ${d.to_date || '?'} (${_days} days)`);
+    L.push(`Ticker: ${d.ticker} | Strategy: ${d.strategy || 'all strategies'} | Book: ${book.trim()} | Window: ${d.from_date || '?'} to ${d.to_date || '?'} (${_daysLabel()})`);
     L.push(`Trades: ${d.n}, avg ${p(d.base.avg_pct)} per trade, ${d.base.win_rate}% winners. Older half ${d.older_n}, newer half ${d.newer_n} (split ${d.split_date}).`);
     L.push(`Peers: ${d.peer_n} trades on ${d.peer_tickers} other tickers in ${(d.families || []).join(', ')}, avg ${p((d.peer_base || {}).avg_pct)} per trade, ${(d.peer_base || {}).win_rate}% winners.`);
     L.push(`Rules: a finding needs the same direction in both halves, >=8 trades (>=4 per half) and |t| >= 2.5. Market-wide conditions (VIX, SPY gap/trend, weekday) are judged on daily averages. Side-aware conditions are in the trade's direction ("with" = helping the trade). "vs rest" = this bucket's avg minus all other trades' avg.`);
@@ -660,10 +669,14 @@
     const d = _data || {};
     // A failed fills fetch must never render as a confident zero.
     document.getElementById('warnBox').innerHTML =
-      (d.fills_unavailable && d.fills_unavailable.length)
+      ((d.fills_unavailable && d.fills_unavailable.length)
         ? '<div class="panel warn">&#9888; Could not read fills for: '
           + _esc(d.fills_unavailable.join(', ')) + ' — this breakdown is incomplete.</div>'
-        : '';
+        : '')
+      + ((d.history_limited && d.history_limited.length)
+        ? '<div class="panel warn">&#9888; Fills older than 90 days could not be loaded for: '
+          + _esc(d.history_limited.join(', ')) + ' — those books show their last 90 days only.</div>'
+        : '');
 
     const o = d.overall;
     document.getElementById('q1').textContent =
@@ -1337,7 +1350,7 @@
     if (!hv) return;
     const h = _halfLifts((_data && _data.trades) || [], _winEnd, _toMin(_winStart));
     const both = h.older > 0 && h.newer > 0;
-    hv.innerHTML = `Trading only ${_winStart}–${_hhmm(_winEnd)} on ${_esc(hv.dataset.book)}, last ${_days} days (${h.n} trades):
+    hv.innerHTML = `Trading only ${_winStart}–${_hhmm(_winEnd)} on ${_esc(hv.dataset.book)}, ${_days >= ALL_DAYS ? 'all history' : 'last ' + _days + ' days'} (${h.n} trades):
       <span class="${h.all > 0 ? 'pos' : 'neg'}">${_money(h.all)}</span> vs trading every time · older half
       <span class="${h.older > 0 ? 'pos' : 'neg'}">${_money(h.older)}</span> · newer half
       <span class="${h.newer > 0 ? 'pos' : 'neg'}">${_money(h.newer)}</span>.
