@@ -142,6 +142,12 @@
     .stat-card .label { font-size: 0.72rem; color: #666; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em; }
     /* Today's P&L cards double as account pickers: a click switches the stats and chart. */
     .glance-card { cursor: pointer; position: relative; }
+    /* Under the realized headline: the closed-trade record, then the open positions
+       and what the day comes to if they closed now, as right-aligned amounts. */
+    .glance-rec { font-size: 0.76rem; color: #9aa0b5; margin-top: 4px; line-height: 1.35; }
+    .glance-rows { margin-top: 9px; padding-top: 8px; border-top: 1px solid #272b3b; display: grid; gap: 4px; }
+    .glance-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 0.76rem; color: #9aa0b5; }
+    .glance-row b { font-size: 0.95rem; font-weight: 600; font-variant-numeric: tabular-nums; }
     /* Halt hand: red = max daily loss hit, green = profit lock tripped, yellow = lock armed. */
     .glance-halt { position: absolute; top: 12px; right: 14px; width: 15px; height: 15px; display: none; }
     .glance-halt.loss { display: block; color: #ef5350; }
@@ -702,7 +708,7 @@
          onclick="glancePick(this)" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); glancePick(this); }">
       <div class="label" style="color:{{ a.color }}">{% if not a.paper %}● {% endif %}{{ a.label }}</div>
       <div class="value" id="glance{{ a.num }}">—</div>
-      <div id="glance{{ a.num }}sub" style="font-size:0.68rem;color:#555;margin-top:4px">—</div>
+      <div id="glance{{ a.num }}sub" class="glance-rec">—</div>
       <svg class="glance-halt" id="glance{{ a.num }}halt" viewBox="0 0 24 24" fill="none" stroke="currentColor"
            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/>
@@ -4857,24 +4863,34 @@
           el.style.color = d.daily_pnl < 0 ? '#ef5350' : (d.daily_pnl > 0 ? '#7FE098' : '#fff');
           if (sub) {
             const u = d.unrealized_pnl || 0;
+            const tint = v => v < 0 ? '#ef5350' : v > 0 ? '#7FE098' : '#cfd3e0';
             // The record behind the dollars. A book that took NO trades and one that
             // traded to a flat $0.00 render the same headline, so the count is what
             // separates "quiet day" from "round-trips that cancelled out".
             const n = d.daily_trades;
             let rec = '';
             if (n === 0) {
-              rec = '<span style="color:#666">no closed trades yet</span>';
+              rec = 'Realized · no closed trades yet';
             } else if (n != null) {
               const w = d.daily_wins || 0, l = d.daily_losses || 0;
               // Scratches count as losses here, matching the recap and the strategy
               // breakdown -- the dashboard must not use a kinder rule than the report.
               const wr = Math.round(w / n * 100);
-              rec = `${n} trade${n === 1 ? '' : 's'} · `
+              rec = `Realized · ${n} trade${n === 1 ? '' : 's'} · `
                   + `<span style="color:#7FE098">${w}W</span> / `
                   + `<span style="color:#ef5350">${l}L</span> · ${wr}%`;
             }
-            sub.innerHTML = (rec ? rec + '<br>' : '')
-                          + `${d.open_positions || 0} open · ${money(u)} unreal.`;
+            // Open positions and "if closed now" (realized + unrealized — the same sum
+            // the profit lock checks against its floor), each on its own line with the
+            // amount right-aligned in its colour, so they read at a glance.
+            const nOpen = d.open_positions || 0;
+            let rows = `<div class="glance-row"><span>Open${nOpen ? ' · ' + nOpen : ''}</span>`
+                     + `<b style="color:${nOpen ? tint(u) : '#555'}">${nOpen ? money(u) : 'none'}</b></div>`;
+            if (nOpen) {
+              const net = Number(d.daily_pnl) + Number(u);
+              rows += `<div class="glance-row"><span>If closed now</span><b style="color:${tint(net)}">${money(net)}</b></div>`;
+            }
+            sub.innerHTML = (rec ? `<div>${rec}</div>` : '') + `<div class="glance-rows">${rows}</div>`;
           }
         } catch (e) {
           el.textContent = '—'; el.style.color = '#666';
