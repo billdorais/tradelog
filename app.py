@@ -14629,6 +14629,50 @@ def ib_execution_delete(exec_id):
     return jsonify({"ok": True})
 
 
+_start_equity_cache = {}           # (account, from) → (cached_at, payload)
+
+
+@app.route("/api/alpaca/start_equity")
+def api_alpaca_start_equity():
+    """The account's value when a date range starts, so the dashboard chart can show
+    its P&L as a percent of it: the close of the last session before `from`, from
+    Alpaca's daily equity history. A range starting before the history (or no `from`)
+    uses the first day's opening value (its close minus that day's P&L).
+    ?account=6&from=YYYY-MM-DD. Cached 10 minutes."""
+    account = str(request.args.get("account") or "1")
+    frm = (request.args.get("from") or "").strip()[:10]
+    rec = ACCOUNTS_BY_NUM.get(account)
+    broker = rec.get("broker") if rec else None
+    if broker is None:
+        return jsonify({"error": f"account {account} is not configured"}), 404
+    key = (account, frm)
+    hit = _start_equity_cache.get(key)
+    if hit and time.time() - hit[0] < 600:
+        return jsonify(hit[1])
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    try:
+        days = (today - datetime.strptime(frm, "%Y-%m-%d").date()).days + 7 if frm else 400
+    except ValueError:
+        return jsonify({"error": "from must be YYYY-MM-DD"}), 400
+    period = "1M" if days <= 28 else "3M" if days <= 88 else "6M" if days <= 180 else "1A"
+    try:
+        hist = broker.get_portfolio_history(period=period, timeframe="1D") or []
+    except Exception as e:
+        return jsonify({"error": f"equity history unavailable: {e}"}), 502
+    hist = sorted((h for h in hist if h.get("equity")), key=lambda h: h["time"])
+    before = [h for h in hist if frm and h["time"] < frm]
+    if before:
+        out = {"equity": round(before[-1]["equity"], 2), "as_of": before[-1]["time"], "basis": "close"}
+    elif hist:
+        first = next((h for h in hist if not frm or h["time"] >= frm), hist[0])
+        out = {"equity": round(first["equity"] - (first.get("pnl") or 0), 2), "as_of": first["time"], "basis": "open"}
+    else:
+        return jsonify({"error": "no equity history for this account"}), 404
+    out.update(account=account, **{"from": frm})
+    _start_equity_cache[key] = (time.time(), out)
+    return jsonify(out)
+
+
 @app.route("/api/alpaca/portfolio_history")
 def alpaca_portfolio_history():
     """Return Alpaca portfolio equity history for equity curve and daily P&L bars."""

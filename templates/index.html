@@ -864,6 +864,7 @@
         </span>
       </div>
     </div>
+    <div id="equityPct" style="display:none;margin:6px 2px 2px;font-size:0.82rem;color:#9aa0b5;font-variant-numeric:tabular-nums"></div>
     <canvas id="equityChart" height="90"></canvas>
     <div style="display:flex;align-items:center;gap:12px;margin-top:6px">
       <div id="ibEquityNote" style="display:none;font-size:0.75rem;color:#555">
@@ -2090,6 +2091,7 @@
         _saveExclusions(ex);
         renderAlpacaStats(fromDate, toDate);
       });
+      if (displayCurve.length) _showEquityPct(account, fromDate, lastVal);
 
       // Render performance panel; pass equityCurve as scatter source so
       // drawTimeScatter uses the fast path (pre-computed {time, pnl} items)
@@ -3306,8 +3308,41 @@
       });
     }
 
+    // The chart's P&L as a percent of the account's value when the range starts (the
+    // close before the first day, from Alpaca's equity history). Shown above the chart
+    // and in the tooltip; the axis stays in dollars. Fetched per account + start date.
+    const _startEqCache = {};
+    async function _startEquity(account, from) {
+      const k = (account || '1') + '|' + (from || '');
+      const hit = _startEqCache[k];
+      if (hit && Date.now() - hit.ts < 600000) return hit.v;
+      let v = null;
+      try {
+        const d = await fetch('/api/alpaca/start_equity?' + new URLSearchParams({ account: account || '1', from: from || '' })).then(r => r.json());
+        if (d && d.equity > 0) v = d;
+      } catch (_) {}
+      _startEqCache[k] = { ts: Date.now(), v };
+      return v;
+    }
+    async function _showEquityPct(account, from, total) {
+      const el = document.getElementById('equityPct'), chart = equityChartInstance;
+      if (!el || total == null) return;
+      const base = await _startEquity(account, from);
+      if (chart !== equityChartInstance) return;           // the chart was redrawn meanwhile
+      if (!base) { el.style.display = 'none'; return; }
+      const pct = total / base.equity * 100, col = total > 0 ? '#7FE098' : total < 0 ? '#ef5350' : '#cfd3e0';
+      const usd = v => (v < 0 ? '−$' : '+$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const when = base.basis === 'close' ? 'at the ' + base.as_of + ' close' : 'when it opened ' + base.as_of;
+      el.innerHTML = `<b style="color:${col};font-size:1rem">${usd(total)} · ${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(2)}%</b>`
+                   + ` of the account's $${Math.round(base.equity).toLocaleString('en-US')} ${when}`;
+      el.style.display = '';
+      chart.$pctBase = base.equity;                        // the tooltip adds each point's %
+    }
+
     function drawChart(labels, values, lineColor, tradeIds, onPointClick) {
       if (equityChartInstance) equityChartInstance.destroy();
+      const _pe = document.getElementById('equityPct');
+      if (_pe) _pe.style.display = 'none';
       const ctx = document.getElementById('equityChart').getContext('2d');
       equityChartInstance = new Chart(ctx, {
         type: 'line',
@@ -3367,7 +3402,9 @@
                       idStr = `  [entry #${ids.entry ?? '?'} → exit #${ids.exit ?? '?'}]`;
                     }
                   }
-                  return sign + '$' + v.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2}) + idStr;
+                  const pb = ctx.chart.$pctBase;
+                  const pctStr = pb ? ` (${v >= 0 ? '+' : ''}${(v / pb * 100).toFixed(2)}%)` : '';
+                  return sign + '$' + v.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2}) + pctStr + idStr;
                 },
                 // Color the tooltip text by the *trade* P&L sign when available.
                 // Chart.js canvas tooltips can't color individual tokens, so this
